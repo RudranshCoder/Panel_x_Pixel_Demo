@@ -1,37 +1,73 @@
 # Panel × Pixel design system
 
-## Moodboard summary
+## Direction
 
-The direction combines Japanese editorial typography, cinematic low-key lighting and the rhythm of a printed collection index. Original landscape illustrations supply the preview artwork. Large titles and artwork carry the composition. Small mono labels identify collection metadata.
+The interface is a dark, quiet editorial archive. It combines large serif headlines, clear interface text, mono metadata labels, cinematic low-key surfaces, and physical shelf metaphors. Artwork and titles carry the composition. One burnt-orange accent marks active states and primary actions. Surfaces use the optional Obsidian Editorial palette so cover art and spines stay in focus.
 
-## Tokens
+## Color tokens
 
-| Role | Value |
-| --- | --- |
-| Background | #101012 |
-| Surface | #18181B |
-| Text | #F2EEE8 |
-| Muted | #939096 |
-| Accent | #E45B45 |
-| Border | #29282B |
+Defined in `src/app/globals.css`:
 
-Instrument Serif leads display titles. Geist Sans handles navigation and controls. IBM Plex Mono handles compact metadata and index labels. System fallbacks remain available.
+| Role | Token | Value |
+| --- | --- | --- |
+| Page background (Obsidian) | `--ink` | `#0c0b0b` |
+| Sidebar and deep background | `--ink-2` | `#100e0d` |
+| Panel surface (Card) | `--panel` | `#151312` |
+| Primary text (Warm Ivory) | `--paper` | `#f1e9dd` |
+| Secondary text (Muted) | `--muted` | `#a99c90` |
+| Faint text | `--faint` | `#8c8076` |
+| Accent (Burnt Orange) | `--ember` | `#d97752` |
+| Soft accent | `--ember-soft` | `#e39b7b` |
+| Hairline border | `--hair` | `#34302d` |
+| Strong border | `--hair-2` | `#4a423c` |
+| Success text (Sage) | `--sage` | `#8d9d7a` |
+| Warning text | `--amber` | `#ddb380` |
 
-## Layout rules
+Status colors: planned `#8c8076`, in progress `#d97752`, completed `#8d9d7a`, on hold `#ddb380`, dropped `#625850`.
 
-- Dashboard leads with the current title and a cinematic illustration, followed by a compact collection summary and poster shelf.
-- Libraries use a typographic masthead, status filters and a consistent poster index. Anime and manga share components and retain distinct media labels.
-- Discover emphasizes search and an illustrated catalog.
-- Details pair a large portrait cover with a readable record and editing form.
-- Statistics use comparative status bars and clearly labelled counts.
-- Settings use quiet, full-width preference rows.
-- Desktop uses a persistent rail. Small screens use a menu and two-column shelves.
+Elevated and hover surfaces use warm steps such as `#211c19` and `#2a2420`. Avoid colored glows and decorative gradients behind artwork.
 
-## Component specifications
+## Typography
 
-- Navigation uses a vermilion active rule, clear labels and visible focus.
-- Posters use a 2:3 ratio, square corners and an accessible title link. Favorite controls have explicit labels.
-- Buttons have a solid accent primary treatment and a bordered secondary treatment.
-- Dialogs use a labelled title, keyboard dismissal and focus management.
-- Progress indicators pair a numeric value with a short transition. Reduced-motion preferences disable transitions.
-- Empty and error states explain the next available action.
+Loaded in `src/app/layout.tsx` with Fontsource:
+
+- Display and headings: **Fraunces Variable** (`--serif`)
+- Interface and body: **Instrument Sans Variable** (`--sans`)
+- Labels, counts, and metadata: **IBM Plex Mono** (`--mono`)
+
+Display headings use tight line height (about `.94` to `1.15`) and negative tracking. Mono labels stay small (10–11 px) and mostly sentence case. Numerals use tabular figures.
+
+## Spacing and layout
+
+- Base font size is 14 px. Panels use about 24–28 px vertical padding and sit on a full-width column.
+- Desktop uses a 98 px side rail (`--side: 98px`). Small screens switch to a menu drawer and a top bar.
+- Dashboard leads with a featured title carousel, then summary counts, a short shelf, and the journal.
+- Anime grid: 6 columns on desktop, 4 columns at 1180 px or less, 3 columns from 761 to 900 px, and 2 columns at 760 px or less. Other libraries use the shared responsive poster grid.
+- Manga uses a paper-gallery treatment: a shelf of standing books, a panel backdrop (uploaded panel or cover collage), and a record card.
+- Manhwa uses a neutral dark bookshelf: obsidian wall, warm grey cloth spines with light ink, a dark ledge, and the active book stepping forward.
+- Manhua uses a handscroll strip with a focused leaf and a record panel.
+- Dialogs use a shared sheet with a title, close button, and visible focus.
+
+## Components
+
+- Buttons: solid paper/ember primary treatment, bordered secondary, ghost text. Minimum touch height is 44 px on small screens.
+- Posters: 2:3 ratio, square or 2–4 px corners. Favorite buttons have explicit `aria-pressed` labels.
+- Chips: pill-shaped filters; selected chips use the paper fill with dark text.
+- Status badges: dot plus label, color-coded by status.
+- Progress: numeric value plus bar, ring, or dial. Transitions respect `prefers-reduced-motion` and the in-app Reduce motion setting.
+- Forms: labelled fields with hints, inline validation messages (`role="alert"` for errors, `role="status"` for updates), and a confirmation dialog for status changes that reset or raise progress.
+- Local Data: Settings rows show storage status and last backup time. Export and import use regular buttons; import requires confirmation with title and image counts.
+- Save banners: a top banner shows storage status when saving fails, when storage is unavailable, or when saved data cannot be read. It never replaces the archive silently.
+
+## Imagery and fallback art
+
+Each entry has a local SVG landscape illustration (`sunset`, `winter`, `city`, `forest`, `moon`, `sea`) used when no cover is present or when an image fails to load. Remote covers are normal `http(s)` URLs. Uploaded covers and panels are stored in IndexedDB and shown through temporary object URLs that are revoked on change.
+
+## Accessibility and responsiveness
+
+- Visible `:focus-visible` outlines in ember.
+- Dialogs have accessible titles and descriptions; forms have labels and input names.
+- Interactive controls that toggle state expose `aria-pressed` or `aria-expanded`.
+- Live regions announce messages, import status, and storage errors without moving focus.
+- Check layouts at 375, 390, 768, 1024, and 1440 px. The page must not scroll sideways at any of these widths.
+- Respect both the system reduced-motion preference and the in-app setting.
