@@ -9,7 +9,7 @@ const EASE_OUT = cubicBezier(0.16, 1, 0.3, 1);
 const EASE_GLIDE = cubicBezier(0.22, 1, 0.36, 1);
 const EASE_IN_OUT = cubicBezier(0.76, 0, 0.24, 1);
 
-const SHEEN_TARGETS = ".card-poster, .hero-art, .hero-card, .detail-poster, .print-cover, .cover-card, .spotlight-art";
+const SHEEN_TARGETS = ".card-poster, .hero-card, .detail-poster, .spotlight-art";
 
 function isPhone() {
   return typeof window !== "undefined" && window.matchMedia("(max-width: 760px)").matches;
@@ -42,31 +42,24 @@ export function useReduced() {
   return reduceMotion || system;
 }
 
-/* Entrance: each [data-reveal] block rises on its own beat; headlines travel farther than supporting blocks. */
+/* Entrance: each [data-reveal] block rises on its own beat; headlines travel farther than supporting blocks.
+   Uses the Web Animations API so it never writes inline styles onto server-rendered markup before hydration. */
 export function useReveal(scope: RefObject<HTMLElement | null>, key?: unknown) {
   const reduced = useReduced();
   useEffect(() => {
     const root = scope.current;
-    if (!root) return;
+    if (!root || reduced || isHidden()) return;
     const elements = Array.from(root.querySelectorAll<HTMLElement>("[data-reveal]"));
     if (!elements.length) return;
-    const clear = () => elements.forEach(element => { element.style.opacity = ""; element.style.transform = ""; element.style.willChange = ""; });
-    if (reduced || isHidden()) { clear(); return; }
     const home = root.classList.contains("page-dashboard");
     const step = home ? 64 : 48;
     const start = home ? 40 : 32;
     const duration = home ? 680 : 480;
-    elements.forEach(element => { element.style.willChange = "opacity, transform"; });
-    const timeline = createTimeline({ defaults: { ease: EASE_OUT } });
-    elements.forEach((element, index) => {
-      timeline.add(element, {
-        opacity: [0, 1],
-        y: [home ? 18 : 12, 0],
-        duration,
-      }, start + index * step);
-    });
-    const fallback = window.setTimeout(clear, start + elements.length * step + duration + 500);
-    return () => { window.clearTimeout(fallback); timeline.pause(); clear(); };
+    const animations = elements.map((element, index) => element.animate(
+      [{ opacity: 0, transform: `translateY(${home ? 18 : 12}px)` }, { opacity: 1, transform: "translateY(0)" }],
+      { duration, delay: start + index * step, easing: "cubic-bezier(.16, 1, .3, 1)", fill: "backwards" },
+    ));
+    return () => animations.forEach(animation => animation.cancel());
   }, [scope, key, reduced]);
 }
 
@@ -329,7 +322,7 @@ export function DonutChart({ segments, total, label, children }: { segments: { l
   }, [segments, total, reduced]);
   return <div ref={root} className="donut" style={{ width: size, height: size }}>
     <svg ref={svg} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`${label}: ${segments.map(segment => `${segment.label} ${segment.value}`).join(", ")}`}>
-      <circle cx={center} cy={center} r={radius} fill="none" stroke="#241d1e" strokeWidth={stroke}/>
+      <circle cx={center} cy={center} r={radius} fill="none" stroke="#2e2e33" strokeWidth={stroke}/>
       {total > 0 && arcs.filter(arc => arc.value > 0).map(arc => {
         const length = (arc.value / total) * circumference;
         const visible = Math.max(0.5, length - 4);

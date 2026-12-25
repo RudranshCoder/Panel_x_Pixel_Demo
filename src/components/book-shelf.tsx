@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import type { Entry } from "@/types/library";
 import { ArtworkScene } from "./artwork";
@@ -26,9 +26,15 @@ export function BookShelf({ entries, activeIndex, onSelect, variant, label, back
   const [dragX, setDragX] = useState(0);
   const dragStart = useRef<{ x: number; id: number } | null>(null);
   const dragged = useRef(false);
+  const activeRef = useRef<HTMLButtonElement>(null);
+  const firstRun = useRef(true);
   const count = entries.length;
+  const active = count ? ((activeIndex % count) + count) % count : 0;
+  useEffect(() => {
+    if (firstRun.current) { firstRun.current = false; return; }
+    activeRef.current?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+  }, [active]);
   if (!count) return null;
-  const active = ((activeIndex % count) + count) % count;
 
   function move(direction: number) {
     onSelect((active + direction + count) % count);
@@ -100,24 +106,17 @@ export function BookShelf({ entries, activeIndex, onSelect, variant, label, back
       </div>
       <div className="book-shelf-row">
         {entries.map((entry, itemIndex) => {
-          let offset = itemIndex - active;
-          if (count > 1) {
-            if (offset > count / 2) offset -= count;
-            if (offset < -count / 2) offset += count;
-          }
-          const rawDistance = Math.abs(offset);
-          const distance = Math.min(rawDistance, 3);
+          const offset = itemIndex - active;
+          const distance = Math.min(Math.abs(offset), 3);
           const sign = offset === 0 ? 1 : Math.sign(offset);
-          const hidden = rawDistance > 3;
           const spine = bookSpines[itemIndex % bookSpines.length];
           const lightSpine = spine === "#d8c7a3";
           const style = {
-            "--slot": offset,
             "--lift": liftByDistance[distance],
             "--s": String(scaleByDistance[distance]),
             "--ry": `${offset === 0 ? 8 : -sign * angleByDistance[distance]}deg`,
             "--rz": `${sign * tiltByDistance[distance]}deg`,
-            "--o": hidden ? "0" : String(opacityByDistance[distance]),
+            "--o": String(opacityByDistance[distance]),
             "--br": String(brightnessByDistance[distance]),
             "--sat": String(saturationByDistance[distance]),
             "--delay": `${-((itemIndex % 5) * 0.9)}s`,
@@ -128,8 +127,8 @@ export function BookShelf({ entries, activeIndex, onSelect, variant, label, back
           return <button
             key={entry.id}
             type="button"
+            ref={distance === 0 ? activeRef : undefined}
             tabIndex={distance === 0 ? 0 : -1}
-            aria-hidden={hidden || undefined}
             className={`book-shelf-book${distance === 0 ? " is-active" : ""}`}
             style={style}
             aria-label={distance === 0 ? `${entry.title}, current title` : `Show ${entry.title}`}
@@ -139,7 +138,7 @@ export function BookShelf({ entries, activeIndex, onSelect, variant, label, back
             <span className="book-shelf-tilt">
               <span className="book-shelf-model">
                 <span className="book-shelf-front">
-                  <ArtworkScene art={entry.art} entryId={entry.id} poster cover={entry.cover}/>
+                  <ArtworkScene art={entry.art} entryId={entry.id} poster cover={entry.cover} eager={distance === 0}/>
                   <span className="book-shelf-front-type" aria-hidden="true">
                     <small>Panel × Pixel</small>
                     <strong>{entry.title}</strong>
