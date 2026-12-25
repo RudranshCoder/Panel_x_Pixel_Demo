@@ -1,28 +1,32 @@
 "use client";
 import { useSyncExternalStore } from "react";
-import { discoverEntries } from "@/data/catalog";
+import { catalogEntries, discoverEntries } from "@/data/catalog";
 import { demoEntries } from "@/data/demo";
 import type { ActivityItem, ActivityKind, ActivityUndo, Entry, Status } from "@/types/library";
+import { unit, isStatus, statusLabels } from "@/types/library";
+import { legacyImageRefs, validateEntryInput } from "@/lib/validation";
+import { completionIsNew, planTransition } from "@/lib/status-rules";
+import {
+  getBrowserStorage, loadArchive, saveArchive, storageStatusMessage,
+  type ArchiveData, type MigrationOptions, type StorageLike,
+} from "@/lib/storage";
+import { migrateLegacyImages, releaseUnusedImages } from "@/lib/image-store";
+import { applyBackup, type BackupFile } from "@/lib/backup";
 
-const validStatuses: Status[] = ["planned", "in_progress", "completed", "on_hold", "dropped"];
-function cleanUndo(value: unknown): ActivityUndo | undefined {
-  if (!value || typeof value !== "object") return undefined;
-  const undo = value as Partial<ActivityUndo>;
-  if (typeof undo.progress !== "number" || !Number.isFinite(undo.progress) || !validStatuses.includes(undo.status as Status)) return undefined;
-  return { progress: undo.progress, status: undo.status as Status };
-}
-function cleanActivity(items: unknown): ActivityItem[] {
-  if (!Array.isArray(items)) return seedActivity;
-  return (items as ActivityItem[]).map(item => {
-    const undo = cleanUndo(item.undo);
-    if (undo) return { ...item, undo };
-    const rest = { ...item };
-    delete rest.undo;
-    return rest;
-  });
-}
+export type PersistenceStatus = "saved" | "memory-only" | "save-failed" | "corrupt";
+export type StorageState = { status: PersistenceStatus; message: string; lastSavedAt: string | null };
+export type SaveResult = { ok: boolean; status: PersistenceStatus; error?: string; savedAt?: string };
 
-export type DemoState = { entries: Entry[]; activity: ActivityItem[]; compact: boolean; reduceMotion: boolean; manhwaSeeded: boolean; manhuaSeeded: boolean; manhuaV2Seeded: boolean; hydrated: boolean };
+export type DemoState = {
+  entries: Entry[];
+  activity: ActivityItem[];
+  compact: boolean;
+  reduceMotion: boolean;
+  lastBackupAt: string | null;
+  hydrated: boolean;
+  storage: StorageState;
+};
+
 const MAX_ACTIVITY = 30;
 const seedActivity: ActivityItem[] = [
   { id: "seed-1", entryId: "frieren", title: "Frieren: Beyond Journey's End", type: "anime", kind: "progress", detail: "Watched episode 12 of 28", at: "2026-12-18T20:10:00.000Z" },
@@ -32,69 +36,325 @@ const seedActivity: ActivityItem[] = [
   { id: "seed-5", entryId: "jujutsu-kaisen", title: "Jujutsu Kaisen", type: "anime", kind: "progress", detail: "Watched episode 14 of 24", at: "2026-12-12T18:30:00.000Z" },
   { id: "seed-6", entryId: "solo-leveling", title: "Solo Leveling", type: "manhwa", kind: "added", detail: "Added to library", at: "2026-12-10T15:00:00.000Z" },
 ];
-const initial: DemoState = { entries: demoEntries, activity: seedActivity, compact: false, reduceMotion: false, manhwaSeeded: true, manhuaSeeded: true, manhuaV2Seeded: true, hydrated: false };
-const key = "panel-pixel-demo-v2";
-let snapshot = initial;
-let loaded = false;
+
+const initialStorage: StorageState = { status: "saved", message: storageStatusMessage("saved"), lastSavedAt: null };
+const initial: DemoState = {
+  entries: demoEntries, activity: seedActivity, compact: false, reduceMotion: false,
+  lastBackupAt: null, hydrated: false, storage: initialStorage,
+};
+
+let snapshot: DemoState = initial;
+let initialized = false;
+let corrupted = false;
+let storage: StorageLike | null = null;
+let hydratePromise: Promise<void> | null = null;
 const listeners = new Set<() => void>();
-function subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
-function getSnapshot() {
-  if (!loaded && typeof window !== "undefined") {
-    loaded = true;
-    try {
-      const raw = window.localStorage.getItem(key);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<DemoState> & { activity?: unknown };
-        if (Array.isArray(parsed.entries) && typeof parsed.compact === "boolean" && typeof parsed.reduceMotion === "boolean") {
-          const knownCovers = new Map([...demoEntries, ...discoverEntries].map(item => [item.id, item.cover]));
-          const mergedEntries = parsed.entries.map(entry => {
-            if (entry.cover !== undefined) return entry;
-            const cover = knownCovers.get(entry.id);
-            return cover ? { ...entry, cover } : entry;
-          });
-          const withManhwa = parsed.manhwaSeeded ? mergedEntries : [...mergedEntries, ...demoEntries.filter(e => e.type === "manhwa" && !parsed.entries?.some(saved => saved.id === e.id))];
-          const withManhua = parsed.manhuaSeeded ? withManhwa : [...withManhwa, ...demoEntries.filter(e => e.type === "manhua" && !withManhwa.some(saved => saved.id === e.id))];
-          const withManhuaV2 = parsed.manhuaV2Seeded ? withManhua : [...withManhua, ...demoEntries.filter(e => e.type === "manhua" && !withManhua.some(saved => saved.id === e.id))];
-          snapshot = {
-            entries: withManhuaV2,
-            activity: cleanActivity(parsed.activity),
-            compact: parsed.compact,
-            reduceMotion: parsed.reduceMotion,
-            manhwaSeeded: true,
-            manhuaSeeded: true,
-            manhuaV2Seeded: true,
-            hydrated: true,
-          };
-        }
-      }
-    } catch { /* Continue with the local preview. */ }
-    if (!snapshot.hydrated) snapshot = { ...snapshot, hydrated: true };
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+function notify() { listeners.forEach(listener => listener()); }
+function getSnapshot() { return snapshot; }
+function getServerSnapshot() { return initial; }
+
+export function useDemoStore() { return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot); }
+
+function migrationOptions(): MigrationOptions {
+  const knownCovers = new Map<string, string>();
+  for (const entry of [...catalogEntries, ...discoverEntries]) {
+    if (entry.cover && entry.cover.kind === "remote") knownCovers.set(entry.id, entry.cover.url);
   }
-  return snapshot;
+  return { knownCovers, demoEntries, fallbackYear: new Date().getFullYear() };
 }
-export function useDemoStore() { return useSyncExternalStore(subscribe, getSnapshot, () => initial); }
-export function updateDemo(update: (state: DemoState) => DemoState) {
-  snapshot = update(getSnapshot());
-  try { window.localStorage.setItem(key, JSON.stringify(snapshot)); } catch { /* In-memory preview remains usable. */ }
-  listeners.forEach(listener => listener());
+
+function buildArchive(state: DemoState): ArchiveData {
+  return {
+    entries: state.entries,
+    activity: state.activity,
+    preferences: { compact: state.compact, reduceMotion: state.reduceMotion },
+    lastBackupAt: state.lastBackupAt,
+  };
 }
-export function resetDemo() { updateDemo(state => ({ ...initial, entries: [...demoEntries], activity: [...seedActivity], hydrated: state.hydrated })); }
+
+function withStorage(state: DemoState, result: SaveResult, savedAt?: string): DemoState {
+  const status: PersistenceStatus = result.ok ? "saved" : (result.status === "corrupt" ? "corrupt" : result.status);
+  const message = result.ok
+    ? storageStatusMessage("saved")
+    : result.error || storageStatusMessage(status);
+  return {
+    ...state,
+    storage: {
+      status,
+      message,
+      lastSavedAt: result.ok ? (savedAt ?? new Date().toISOString()) : state.storage.lastSavedAt,
+    },
+  };
+}
+
+function persist(state: DemoState, allowOverwrite = false): SaveResult {
+  if (corrupted && !allowOverwrite) {
+    return { ok: false, status: "corrupt", error: snapshot.storage.message };
+  }
+  if (!storage) {
+    return { ok: false, status: "memory-only", error: "Browser storage is unavailable. Changes stay in this tab only." };
+  }
+  const result = saveArchive(storage, buildArchive(state));
+  if (!result.ok) return { ok: false, status: "save-failed", error: result.error };
+  return { ok: true, status: "saved", savedAt: result.savedAt };
+}
+
+function commit(next: DemoState, result: SaveResult, notifyNow = true): SaveResult {
+  snapshot = withStorage(next, result, result.savedAt);
+  if (notifyNow) notify();
+  if (result.ok) void releaseUnusedImages(snapshot.entries).catch(() => undefined);
+  return result;
+}
+
+async function hydrate(): Promise<void> {
+  const browserStorage = getBrowserStorage();
+  if (!browserStorage) {
+    initialized = true;
+    snapshot = {
+      ...initial,
+      entries: demoEntries,
+      activity: seedActivity,
+      hydrated: true,
+      storage: {
+        status: "memory-only",
+        message: "Browser storage is unavailable. Changes stay in this tab only.",
+        lastSavedAt: null,
+      },
+    };
+    notify();
+    return;
+  }
+  storage = browserStorage;
+  const outcome = loadArchive(storage, migrationOptions());
+  if (outcome.status === "error") {
+    corrupted = true;
+    initialized = true;
+    snapshot = {
+      ...initial,
+      entries: [],
+      activity: [],
+      hydrated: true,
+      storage: { status: "corrupt", message: outcome.error, lastSavedAt: null },
+    };
+    notify();
+    return;
+  }
+  if (outcome.status === "empty") {
+    initialized = true;
+    snapshot = { ...initial, entries: demoEntries, activity: seedActivity, hydrated: true, storage: { ...initialStorage } };
+    notify();
+    return;
+  }
+
+  const data = outcome.data;
+  initialized = true;
+  snapshot = {
+    ...snapshot,
+    entries: data.entries,
+    activity: data.activity,
+    compact: data.preferences.compact,
+    reduceMotion: data.preferences.reduceMotion,
+    lastBackupAt: data.lastBackupAt,
+    hydrated: true,
+    storage: { ...initialStorage },
+  };
+  notify();
+
+  const legacy = legacyImageRefs(snapshot.entries);
+  let migrated = false;
+  if (legacy.length) {
+    let migration: Awaited<ReturnType<typeof migrateLegacyImages>>;
+    try {
+      migration = await migrateLegacyImages(snapshot.entries);
+    } catch (error) {
+      migration = { entries: snapshot.entries, moved: 0, errors: [error instanceof Error ? error.message : "Image storage failed."] };
+    }
+    if (migration.moved > 0) {
+      snapshot = { ...snapshot, entries: migration.entries };
+      migrated = true;
+      notify();
+    }
+    if (migration.errors.length) {
+      snapshot = {
+        ...snapshot,
+        storage: {
+          status: "save-failed",
+          message: `Some old images could not be moved to local image storage. ${migration.errors[0]} The original saved archive was not changed.`,
+          lastSavedAt: null,
+        },
+      };
+      notify();
+      return;
+    }
+  }
+
+  if (outcome.source === "legacy" || migrated) {
+    const result = persist(snapshot);
+    if (!result.ok) {
+      snapshot = withStorage(snapshot, result);
+      notify();
+      return;
+    }
+    snapshot = withStorage(snapshot, result, result.savedAt);
+    notify();
+    void releaseUnusedImages(snapshot.entries).catch(() => undefined);
+  }
+}
+
+export function initStore(): Promise<void> {
+  if (!hydratePromise) hydratePromise = hydrate().catch(error => {
+    const message = error instanceof Error ? error.message : "The archive could not be loaded.";
+    corrupted = true;
+    initialized = true;
+    snapshot = {
+      ...initial,
+      entries: [],
+      activity: [],
+      hydrated: true,
+      storage: { status: "corrupt", message, lastSavedAt: null },
+    };
+    notify();
+  });
+  return hydratePromise;
+}
+
+export function updateDemo(update: (state: DemoState) => DemoState): SaveResult {
+  if (!initialized) {
+    return { ok: false, status: "memory-only", error: "The archive is still loading. Try again in a moment." };
+  }
+  const next = update(snapshot);
+  const result = persist(next);
+  return commit(next, result);
+}
+
+export function resetDemo(): SaveResult {
+  if (!initialized) {
+    return { ok: false, status: "memory-only", error: "The archive is still loading. Try again in a moment." };
+  }
+  const next: DemoState = {
+    ...initial,
+    entries: [...demoEntries],
+    activity: [...seedActivity],
+    compact: false,
+    reduceMotion: false,
+    lastBackupAt: null,
+    hydrated: true,
+  };
+  const wasCorrupted = corrupted;
+  corrupted = false;
+  const result = persist(next);
+  if (!result.ok && wasCorrupted) corrupted = true;
+  return commit(next, result);
+}
+
 export function newActivity(entry: Pick<Entry, "id" | "title" | "type">, kind: ActivityKind, detail: string, undo?: ActivityUndo): ActivityItem {
   const id = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   return { id, entryId: entry.id, title: entry.title, type: entry.type, kind, detail, at: new Date().toISOString(), ...(undo ? { undo } : {}) };
 }
+
 export function pushActivity(state: DemoState, ...items: ActivityItem[]): DemoState {
   return { ...state, activity: [...items, ...state.activity].slice(0, MAX_ACTIVITY) };
 }
-export function undoActivity(activityId: string) {
-  updateDemo(state => {
+
+export function undoActivity(activityId: string): SaveResult {
+  return updateDemo(state => {
     const item = state.activity.find(entry => entry.id === activityId);
-    const undo = cleanUndo(item?.undo);
-    if (!item || !undo) return state;
+    const undo = item?.undo;
+    if (!item || !undo || !isStatus(undo.status)) return state;
+    const target = state.entries.find(entry => entry.id === item.entryId);
+    if (!target) return state;
+    const progress = Math.max(0, Math.min(target.total, Math.trunc(undo.progress)));
+    let status: Status = undo.status;
+    let nextProgress = progress;
+    if (status === "completed") nextProgress = target.total;
+    if (status === "planned") nextProgress = 0;
+    if (status === "in_progress" && nextProgress >= target.total) { status = "completed"; nextProgress = target.total; }
     return {
       ...state,
-      entries: state.entries.map(entry => entry.id === item.entryId ? { ...entry, progress: undo.progress, status: undo.status } : entry),
+      entries: state.entries.map(entry => entry.id === item.entryId ? { ...entry, progress: nextProgress, status } : entry),
       activity: state.activity.filter(entry => entry.id !== activityId),
     };
   });
+}
+
+export type ChangeResult = { ok: true; save: SaveResult } | { ok: false; error: string };
+
+/** Applies validated entry changes, shared status rules, and one journal item. */
+export function changeEntry(id: string, changes: Partial<Entry>, options: { confirmed?: boolean } = {}): ChangeResult {
+  const current = snapshot;
+  const previous = current.entries.find(entry => entry.id === id);
+  if (!previous) return { ok: false, error: "This title is no longer in your archive." };
+  const desired = {
+    status: changes.status ?? previous.status,
+    progress: changes.progress ?? previous.progress,
+    total: changes.total ?? previous.total,
+  };
+  const plan = planTransition(previous, desired);
+  if (!plan.ok) return { ok: false, error: plan.error };
+  if (plan.requiresConfirm && !options.confirmed) return { ok: false, error: plan.requiresConfirm.message };
+  const validated = validateEntryInput({
+    ...previous,
+    ...changes,
+    status: plan.status,
+    progress: plan.progress,
+    total: plan.total,
+  });
+  if (!validated.ok) return { ok: false, error: validated.errors[0] };
+  const next = validated.value;
+  const undo = { progress: previous.progress, status: previous.status };
+  let result: DemoState = { ...current, entries: current.entries.map(entry => entry.id === id ? next : entry) };
+  if (completionIsNew(previous, next)) {
+    result = pushActivity(result, newActivity(next, "completed", `Finished ${next.total} ${unit(next.type)}`, undo));
+  } else if (next.progress !== previous.progress) {
+    const delta = next.progress - previous.progress;
+    result = pushActivity(result, newActivity(next, "progress", `${delta > 0 ? "+" : ""}${delta} ${unit(next.type)} · now at ${next.progress} / ${next.total}`, undo));
+  } else if (next.status !== previous.status) {
+    result = pushActivity(result, newActivity(next, "status", `Status changed to ${statusLabels[next.status]}`, undo));
+  }
+  const save = updateDemo(() => result);
+  return { ok: true, save };
+}
+
+export function markBackup(): SaveResult {
+  const at = new Date().toISOString();
+  return updateDemo(state => ({ ...state, lastBackupAt: at }));
+}
+
+export function restoreBackup(backup: BackupFile): Promise<{ ok: true; imageCount: number } | { ok: false; error: string }> {
+  return applyBackup(backup, payload => {
+    if (!storage) return { ok: false, error: "Browser storage is unavailable, so the backup cannot be saved." };
+    const next: DemoState = {
+      ...snapshot,
+      entries: payload.entries,
+      activity: payload.activity,
+      compact: payload.preferences.compact,
+      reduceMotion: payload.preferences.reduceMotion,
+      hydrated: true,
+    };
+    const result = persist(next, true);
+    if (!result.ok) return { ok: false, error: result.error || "Could not save the imported archive." };
+    corrupted = false;
+    snapshot = withStorage(next, result, result.savedAt);
+    notify();
+    return { ok: true };
+  }).then(result => result.ok
+    ? { ok: true as const, imageCount: result.imageCount }
+    : { ok: false as const, error: result.error });
+}
+
+/** Test helper: clears the in-memory store state. */
+export function getStoreState(): DemoState { return snapshot; }
+
+export function resetStoreForTests(): void {
+  snapshot = initial;
+  initialized = false;
+  corrupted = false;
+  storage = null;
+  hydratePromise = null;
+  listeners.clear();
 }

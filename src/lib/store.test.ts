@@ -1,0 +1,277 @@
+import "fake-indexeddb/auto";
+import { IDBFactory } from "fake-indexeddb";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Entry } from "@/types/library";
+import {
+  changeEntry, getStoreState, initStore, resetDemo, resetStoreForTests, restoreBackup, updateDemo,
+} from "@/lib/demo-store";
+import { ARCHIVE_KEY, LEGACY_ARCHIVE_KEY } from "@/lib/storage";
+import { getImage, putImageBlob, resetImageStoreForTests } from "@/lib/image-store";
+import { BACKUP_FORMAT, BACKUP_VERSION, type BackupFile } from "@/lib/backup";
+import { MemoryStorage, baseEntry } from "@/lib/test-helpers";
+
+let storage: MemoryStorage;
+
+beforeEach(() => {
+  resetStoreForTests();
+  resetImageStoreForTests();
+  Object.assign(globalThis, { indexedDB: new IDBFactory() });
+  storage = new MemoryStorage();
+  Object.assign(globalThis, { window: { localStorage: storage } });
+});
+
+afterEach(() => {
+  resetStoreForTests();
+});
+
+async function waitFor(check: () => Promise<boolean> | boolean, timeout = 1000): Promise<void> {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    if (await check()) return;
+    await new Promise(resolve => setTimeout(resolve, 15));
+  }
+}
+
+function addedEntry(overrides: Partial<Entry> = {}): Entry {
+  return baseEntry({ id: "new-one", title: "New One", status: "in_progress", progress: 2, total: 10, seasons: 1, ...overrides });
+}
+
+describe("store hydration and persistence", () => {
+  it("loads an empty archive without writing demo data first", async () => {
+    await initStore();
+    const state = getStoreState();
+    expect(state.hydrated).toBe(true);
+    expect(state.storage.status).toBe("saved");
+    expect(state.entries.length).toBeGreaterThan(0);
+    expect(storage.getItem(ARCHIVE_KEY)).toBeNull();
+  });
+
+  it("adds and updates entries in version 3 storage", async () => {
+    await initStore();
+    const add = updateDemo(state => ({ ...state, entries: [addedEntry(), ...state.entries] }));
+    expect(add.ok).toBe(true);
+    const raw = JSON.parse(storage.getItem(ARCHIVE_KEY)!);
+    expect(raw.version).toBe(3);
+    expect(raw.entries[0].id).toBe("new-one");
+
+    const change = changeEntry("new-one", { progress: 5 });
+    expect(change.ok).toBe(true);
+    if (change.ok) expect(change.save.ok).toBe(true);
+    expect(JSON.parse(storage.getItem(ARCHIVE_KEY)!).entries[0].progress).toBe(5);
+    expect(getStoreState().activity[0].kind).toBe("progress");
+  });
+
+  it("migrates a legacy v2 archive and its base64 cover", async () => {
+    const legacy = {
+      entries: [{
+        id: "old-one", title: "Old One", type: "manhwa", status: "in_progress", progress: 2, total: 10,
+        seasons: 3, cover: "data:image/png;base64,ZmFrZS1wbmc=", score: null, favorite: false,
+        year: 2020, genres: ["Action"], synopsis: "", art: "city",
+      }],
+      activity: [],
+      compact: true,
+      reduceMotion: false,
+      manhwaSeeded: true,
+      manhuaSeeded: true,
+      manhuaV2Seeded: true,
+    };
+    storage.setItem(LEGACY_ARCHIVE_KEY, JSON.stringify(legacy));
+    await initStore();
+    const state = getStoreState();
+    expect(state.storage.status).toBe("saved");
+    expect(state.compact).toBe(true);
+    expect(state.entries).toHaveLength(1);
+    expect(state.entries[0].volumes).toBe(3);
+    expect(state.entries[0].seasons).toBeUndefined();
+    expect(state.entries[0].cover?.kind).toBe("local");
+    if (state.entries[0].cover?.kind === "local") {
+      expect(await getImage(state.entries[0].cover.assetId)).not.toBeNull();
+    }
+    const raw = JSON.parse(storage.getItem(ARCHIVE_KEY)!);
+    expect(raw.version).toBe(3);
+    expect(raw.entries[0].cover.kind).toBe("local");
+    // The old saved copy stays intact.
+    expect(storage.getItem(LEGACY_ARCHIVE_KEY)).not.toBeNull();
+  });
+
+  it("keeps damaged stored data intact, hides sample data, and blocks overwrites", async () => {
+    storage.setItem(ARCHIVE_KEY, "{broken json");
+    await initStore();
+    const state = getStoreState();
+    expect(state.storage.status).toBe("corrupt");
+    expect(state.hydrated).toBe(true);
+    expect(state.entries).toEqual([]);
+    expect(state.activity).toEqual([]);
+    const update = updateDemo(current => ({ ...current, compact: true }));
+    expect(update.ok).toBe(false);
+    expect(update.status).toBe("corrupt");
+    expect(storage.getItem(ARCHIVE_KEY)).toBe("{broken json");
+    // Reset is an explicit action, so it can replace the damaged copy.
+    const reset = resetDemo();
+    expect(reset.ok).toBe(true);
+    expect(getStoreState().storage.status).toBe("saved");
+    expect(JSON.parse(storage.getItem(ARCHIVE_KEY)!).version).toBe(3);
+  });
+
+  it("uses memory only when browser storage is unavailable", async () => {
+    Object.assign(globalThis, { window: undefined });
+    await initStore();
+    const state = getStoreState();
+    expect(state.storage.status).toBe("memory-only");
+    expect(state.storage.message).toContain("unavailable");
+    const update = updateDemo(current => ({ ...current, compact: true }));
+    expect(update.ok).toBe(false);
+    expect(update.status).toBe("memory-only");
+    expect(getStoreState().compact).toBe(true);
+  });
+
+  it("reports a failed save and keeps changes usable in memory", async () => {
+    await initStore();
+    updateDemo(state => ({ ...state, entries: [addedEntry(), ...state.entries] }));
+    const before = storage.getItem(ARCHIVE_KEY);
+    storage.failWrites = true;
+    const failed = changeEntry("new-one", { progress: 6 });
+    expect(failed.ok).toBe(true);
+    if (failed.ok) {
+      expect(failed.save.ok).toBe(false);
+      expect(failed.save.status).toBe("save-failed");
+      expect(failed.save.error).toContain("full");
+    }
+    expect(getStoreState().storage.status).toBe("save-failed");
+    expect(getStoreState().entries.find(entry => entry.id === "new-one")?.progress).toBe(6);
+    expect(storage.getItem(ARCHIVE_KEY)).toBe(before);
+
+    storage.failWrites = false;
+    const retry = changeEntry("new-one", { progress: 7 });
+    expect(retry.ok && retry.save.ok).toBe(true);
+    expect(getStoreState().storage.status).toBe("saved");
+  });
+});
+
+describe("status, journal, and cleanup flows", () => {
+  beforeEach(async () => {
+    await initStore();
+    updateDemo(state => ({ ...state, entries: [addedEntry(), ...state.entries] }));
+  });
+
+  it("logs one completion entry and does not duplicate it", () => {
+    const first = changeEntry("new-one", { status: "completed", progress: 2 });
+    expect(first.ok).toBe(false);
+    if (!first.ok) expect(first.error).toContain("10");
+
+    const confirmed = changeEntry("new-one", { status: "completed", progress: 2 }, { confirmed: true });
+    expect(confirmed.ok).toBe(true);
+    const entry = getStoreState().entries.find(item => item.id === "new-one")!;
+    expect(entry.status).toBe("completed");
+    expect(entry.progress).toBe(10);
+    const completions = getStoreState().activity.filter(item => item.entryId === "new-one" && item.kind === "completed");
+    expect(completions).toHaveLength(1);
+
+    const again = changeEntry("new-one", { status: "completed", progress: 10 });
+    expect(again.ok).toBe(true);
+    expect(getStoreState().activity.filter(item => item.entryId === "new-one" && item.kind === "completed")).toHaveLength(1);
+  });
+
+  it("keeps progress inside the total and blocks contradictions", () => {
+    const tooHigh = changeEntry("new-one", { progress: 99 });
+    expect(tooHigh.ok).toBe(false);
+    expect(getStoreState().entries.find(entry => entry.id === "new-one")?.progress).toBe(2);
+    const fullProgress = changeEntry("new-one", { progress: 10, status: "in_progress" });
+    expect(fullProgress.ok).toBe(false);
+  });
+
+  it("requires confirmation before resetting progress to Planned", () => {
+    const unconfirmed = changeEntry("new-one", { status: "planned", progress: 0 });
+    expect(unconfirmed.ok).toBe(false);
+    if (!unconfirmed.ok) expect(unconfirmed.error).toContain("reset progress");
+    const planned = getStoreState().entries.find(entry => entry.id === "new-one");
+    expect(planned?.status).toBe("in_progress");
+    expect(planned?.progress).toBe(2);
+
+    const confirmed = changeEntry("new-one", { status: "planned", progress: 0 }, { confirmed: true });
+    expect(confirmed.ok).toBe(true);
+    const entry = getStoreState().entries.find(item => item.id === "new-one")!;
+    expect(entry.status).toBe("planned");
+    expect(entry.progress).toBe(0);
+  });
+
+  it("keeps partial progress on hold and dropped", () => {
+    expect(changeEntry("new-one", { status: "on_hold" }).ok).toBe(true);
+    expect(getStoreState().entries.find(entry => entry.id === "new-one")?.progress).toBe(2);
+    expect(getStoreState().activity[0].detail).toBe("Status changed to On hold");
+    expect(changeEntry("new-one", { status: "dropped" }).ok).toBe(true);
+    expect(getStoreState().entries.find(entry => entry.id === "new-one")?.progress).toBe(2);
+    expect(getStoreState().activity[0].detail).toBe("Status changed to Dropped");
+  });
+
+  it("removes local images only when no remaining entry uses them", async () => {
+    const stored = await putImageBlob(new Blob(["img"], { type: "image/png" }), "shared.png");
+    const shared = { kind: "local" as const, assetId: stored.id };
+    updateDemo(state => ({
+      ...state,
+      entries: [
+        { ...addedEntry({ id: "img-a", title: "Image A" }), cover: shared },
+        { ...addedEntry({ id: "img-b", title: "Image B" }), cover: shared },
+        ...state.entries,
+      ],
+    }));
+    expect(await getImage(stored.id)).not.toBeNull();
+
+    updateDemo(state => ({ ...state, entries: state.entries.filter(entry => entry.id !== "img-a") }));
+    await waitFor(async () => (await getImage(stored.id)) !== null);
+    expect(await getImage(stored.id)).not.toBeNull();
+
+    updateDemo(state => ({ ...state, entries: state.entries.filter(entry => entry.id !== "img-b") }));
+    await waitFor(async () => (await getImage(stored.id)) === null);
+    expect(await getImage(stored.id)).toBeNull();
+  });
+});
+
+describe("backup import through the store", () => {
+  it("keeps the current archive when the imported archive cannot be saved", async () => {
+    await initStore();
+    const before = getStoreState().entries.map(entry => entry.id);
+    const backup: BackupFile = {
+      format: BACKUP_FORMAT,
+      version: BACKUP_VERSION,
+      exportedAt: "2026-12-20T10:00:00.000Z",
+      archive: {
+        entries: [addedEntry({ id: "imported-one", title: "Imported One" })],
+        activity: [],
+        preferences: { compact: true, reduceMotion: true },
+      },
+      assets: [],
+    };
+    storage.failWrites = true;
+    const result = await restoreBackup(backup);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("full");
+    expect(getStoreState().entries.map(entry => entry.id)).toEqual(before);
+    expect(getStoreState().compact).toBe(false);
+
+    storage.failWrites = false;
+    const good = await restoreBackup(backup);
+    expect(good.ok).toBe(true);
+    if (good.ok) expect(good.imageCount).toBe(0);
+    expect(getStoreState().entries.map(entry => entry.id)).toEqual(["imported-one"]);
+    expect(getStoreState().compact).toBe(true);
+    expect(getStoreState().lastBackupAt).toBeNull();
+  });
+
+  it("does not let a corrupt archive block an explicit valid import", async () => {
+    storage.setItem(ARCHIVE_KEY, "not json");
+    await initStore();
+    expect(getStoreState().storage.status).toBe("corrupt");
+    expect(getStoreState().entries).toEqual([]);
+    const backup: BackupFile = {
+      format: BACKUP_FORMAT,
+      version: BACKUP_VERSION,
+      exportedAt: "2026-12-20T10:00:00.000Z",
+      archive: { entries: [], activity: [], preferences: { compact: false, reduceMotion: false } },
+      assets: [],
+    };
+    const result = await restoreBackup(backup);
+    expect(result.ok).toBe(true);
+    expect(getStoreState().storage.status).toBe("saved");
+  });
+});

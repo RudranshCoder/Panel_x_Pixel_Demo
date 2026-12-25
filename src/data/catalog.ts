@@ -4,7 +4,16 @@ import type { Entry } from "@/types/library";
 // based on the public MyAnimeList / Jikan dataset. Cover URLs come from
 // AniList. `cover` is optional: when it is missing or fails to load, the
 // component falls back to the bundled local artwork.
-export const catalogEntries: Entry[] = [
+type RawCatalogEntry = Omit<Entry, "cover" | "panel"> & { cover?: string | null; panel?: string | null };
+const toEntry = (entry: RawCatalogEntry): Entry => {
+  const { cover, panel, ...rest } = entry;
+  return {
+    ...rest,
+    cover: cover ? { kind: "remote", url: cover } : null,
+    panel: panel ? { kind: "remote", url: panel } : null,
+  };
+};
+const rawCatalogEntries: RawCatalogEntry[] = [
   {
     id: "frieren", title: "Frieren: Beyond Journey's End", type: "anime", status: "in_progress",
     progress: 12, total: 28, score: 9, favorite: true, year: 2023, format: "TV series",
@@ -182,7 +191,9 @@ export const catalogEntries: Entry[] = [
   },
 ];
 
-export const discoverEntries: Entry[] = [
+export const catalogEntries: Entry[] = rawCatalogEntries.map(toEntry);
+
+const rawDiscoverEntries: RawCatalogEntry[] = [
   {
     id: "mob-psycho-100", title: "Mob Psycho 100", type: "anime", status: "planned",
     progress: 0, total: 12, score: null, favorite: false, year: 2016, format: "TV series",
@@ -252,3 +263,5 @@ export const discoverEntries: Entry[] = [
     synopsis: "A spy, an assassin, and a telepathic child build a pretend family that slowly becomes real.",
   },
 ];
+
+export const discoverEntries: Entry[] = rawDiscoverEntries.map(toEntry);
