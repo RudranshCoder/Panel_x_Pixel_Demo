@@ -73,7 +73,7 @@ export function ManhuaLibrary() {
                 } as CSSProperties;
                 return <button key={entry.id} type="button" ref={element => { leafRefs.current[itemIndex] = element; }} className={`manhua-leaf${itemIndex === activeIndex ? " is-active" : ""}`} style={leafStyle} aria-label={itemIndex === activeIndex ? `${entry.title}, current title` : `Show ${entry.title}`} aria-pressed={itemIndex === activeIndex} onClick={() => setIndex(itemIndex)}>
                   <span className="manhua-leaf-poster">
-                    <ArtworkScene art={entry.art} entryId={entry.id} poster cover={entry.cover}/>
+                    <ArtworkScene art={entry.art} entryId={entry.id} poster cover={entry.cover} eager={itemIndex === activeIndex}/>
                     <span className="manhua-leaf-sheen" aria-hidden="true"/>
                     <span className="manhua-leaf-seal" aria-hidden="true">{String(itemIndex + 1).padStart(2, "0")}</span>
                   </span>
@@ -107,6 +107,6 @@ export function ManhuaLibrary() {
         </div>
       </section>}
     {progressOpen && current && <ProgressDialog entry={current} open onOpenChange={setProgressOpen}/>}
-    {manualOpen && <ManualAddDialog initialType="manhua" onOpenChange={setManualOpen} onAdded={title => setNotice(`${title} added to your collection`)}/>}
+    {manualOpen && <ManualAddDialog initialType="manhua" onOpenChange={setManualOpen} onAdded={(title, saved, error) => setNotice(saved ? `${title} added to your archive` : `${title} added in this tab only. ${error ?? "Save failed."}`)}/>}
   </>;
 }

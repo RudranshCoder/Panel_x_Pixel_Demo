@@ -2,245 +2,345 @@
 import { useState } from "react";
 import Image from "next/image";
 import { ImagePlus, Trash2, Wand2 } from "lucide-react";
-import type { Entry, MediaType, Status } from "@/types/library";
-import { seasonsLabel, statusLabels, statusList, unitSingular } from "@/types/library";
+import type { ArtworkRef, Entry, Status } from "@/types/library";
+import { countLabel, progressLabel, statusLabels, statusList, totalLabel } from "@/types/library";
 import { genreOptions } from "@/data/genres";
 import { changeEntry } from "./media";
-import { Button } from "./ui";
+import { Button, Dialog } from "./ui";
+import { useArtworkUrl } from "./artwork";
+import { putImageFile, validateImageFile } from "@/lib/image-store";
+import { isHttpUrl, validateEntryInput } from "@/lib/validation";
+import { planTransition } from "@/lib/status-rules";
+import { isValidReferencePayload, type Reference } from "@/lib/metadata";
 
-const MAX_PHOTO_BYTES = 1_200_000;
+type Notice = { kind: "info" | "error"; text: string };
+type LookupPayload = { ok?: boolean; source?: string; reference?: unknown; error?: string };
 
-function clampProgress(value: string | number, max: number) {
-  return Math.max(0, Math.min(max, Math.trunc(Number(value) || 0)));
+function sourceMessage(source: string, editHint = false): string {
+  const hint = editHint ? " Check the fields and edit them before you save." : "";
+  if (source === "anilist") return `Filled from AniList.${hint}`;
+  return `AniList did not respond. Filled from the local catalog.${hint}`;
 }
 
-function parseScore(value: string) {
-  if (!value.trim()) return null;
-  const score = Number(value);
-  if (!Number.isFinite(score)) return null;
-  return Math.max(1, Math.min(10, Math.round(score)));
+function formatDefault(type: Entry["type"]) {
+  return type === "anime" ? "TV series" : type === "manhwa" ? "Webtoon" : type === "manhua" ? "Full-color comic" : "Manga";
 }
-
-function totalLabel(type: MediaType) {
-  return type === "anime" ? "Total episodes" : type === "manga" || type === "manhua" ? "Total chapters" : "Total pages or chapters";
-}
-
-type ReferencePayload = {
-  title?: string;
-  total?: number;
-  seasons?: number;
-  status?: Status;
-  genres?: string[];
-  cover?: string | null;
-  synopsis?: string;
-  year?: number;
-};
 
 export function EntryEditor({ entry, onDelete }: { entry: Entry; onDelete: () => void }) {
   const [title, setTitle] = useState(entry.title);
   const [status, setStatus] = useState<Status>(entry.status);
   const [total, setTotal] = useState(String(entry.total));
   const [seasons, setSeasons] = useState(entry.seasons !== undefined ? String(entry.seasons) : "");
+  const [volumes, setVolumes] = useState(entry.volumes !== undefined ? String(entry.volumes) : "");
   const [progress, setProgress] = useState(String(entry.progress));
   const [year, setYear] = useState(String(entry.year));
   const [score, setScore] = useState(entry.score !== null ? String(entry.score) : "");
-  const [cover, setCover] = useState(entry.cover ?? "");
-  const [panel, setPanel] = useState(entry.panel ?? "");
+  const [cover, setCover] = useState<ArtworkRef | null>(entry.cover ?? null);
+  const [coverUrl, setCoverUrl] = useState(entry.cover?.kind === "remote" ? entry.cover.url : "");
+  const [panel, setPanel] = useState<ArtworkRef | null>(entry.panel ?? null);
+  const [panelUrl, setPanelUrl] = useState(entry.panel?.kind === "remote" ? entry.panel.url : "");
   const [synopsis, setSynopsis] = useState(entry.synopsis);
   const [notes, setNotes] = useState(entry.notes ?? "");
   const [genres, setGenres] = useState<string[]>(entry.genres);
   const [lookupTitle, setLookupTitle] = useState(entry.title);
   const [fetching, setFetching] = useState(false);
-  const [message, setMessage] = useState("");
+  const [uploading, setUploading] = useState<"cover" | "panel" | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [saved, setSaved] = useState(false);
   const [failedPreview, setFailedPreview] = useState<string | null>(null);
   const [failedPanelPreview, setFailedPanelPreview] = useState<string | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<{ message: string; commit: () => void } | null>(null);
 
+  const coverPreview = useArtworkUrl(cover);
+  const panelPreview = useArtworkUrl(panel);
   const allGenres = Array.from(new Set([...genreOptions, ...genres]));
+  const isAnime = entry.type === "anime";
+  const countValue = isAnime ? seasons : volumes;
+  const setCountValue = isAnime ? setSeasons : setVolumes;
+
+  function clearFeedback() { setNotice(null); setSaved(false); }
 
   function toggleGenre(genre: string) {
     setGenres(current => current.includes(genre) ? current.filter(item => item !== genre) : [...current, genre]);
-    setSaved(false);
+    clearFeedback();
   }
 
   function onTotalChange(value: string) {
     setTotal(value);
-    setSaved(false);
+    clearFeedback();
     const nextTotal = Math.trunc(Number(value));
     if (Number.isFinite(nextTotal) && nextTotal > 0) {
-      setProgress(current => String(clampProgress(current, nextTotal)));
+      setProgress(current => String(Math.max(0, Math.min(nextTotal, Math.trunc(Number(current) || 0)))));
     }
   }
 
-  function onStatusChange(value: Status) {
-    setStatus(value);
-    setSaved(false);
-    if (value === "completed") {
-      const nextTotal = Math.max(1, Math.trunc(Number(total) || entry.total || 1));
-      setProgress(String(nextTotal));
+  function onStatusChange(nextStatus: Status) {
+    clearFeedback();
+    const totalNum = Number(total);
+    const progressNum = Math.max(0, Math.trunc(Number(progress) || 0));
+    const safeTotal = Number.isInteger(totalNum) && totalNum >= 1 ? totalNum : entry.total;
+    const desiredProgress = nextStatus === "planned" ? 0 : Math.min(progressNum, safeTotal);
+    const plan = planTransition(
+      { status: entry.status, progress: entry.progress, total: entry.total },
+      { status: nextStatus, progress: desiredProgress, total: safeTotal },
+    );
+    if (!plan.ok) { setNotice({ kind: "error", text: plan.error }); return; }
+    const apply = () => {
+      setStatus(plan.status);
+      setProgress(String(plan.progress));
+      setTotal(String(plan.total));
+    };
+    if (plan.requiresConfirm) {
+      setPendingConfirm({ message: plan.requiresConfirm.message, commit: apply });
+      return;
     }
+    apply();
   }
 
   async function fetchReference() {
     const query = lookupTitle.trim();
-    if (!query) { setMessage("Enter a title to look up"); return; }
+    if (!query) { setNotice({ kind: "error", text: "Enter a title to look up." }); return; }
     setFetching(true);
-    setMessage("");
+    setNotice(null);
     try {
       const response = await fetch(`/api/reference?title=${encodeURIComponent(query)}&type=${entry.type}`);
-      const payload = await response.json() as { ok?: boolean; source?: string; reference?: ReferencePayload; error?: string };
-      if (!response.ok || !payload.ok || !payload.reference) {
-        setMessage(payload.error ?? "No match found");
+      let payload: LookupPayload | null = null;
+      try { payload = await response.json() as LookupPayload; } catch { payload = null; }
+      if (!response.ok || !payload || payload.ok !== true || !isValidReferencePayload(payload.reference)) {
+        if (payload?.error) setNotice({ kind: "error", text: payload.error });
+        else if (response.status === 404) setNotice({ kind: "error", text: "No matching title found. Check the spelling or fill the fields by hand." });
+        else if (response.ok) setNotice({ kind: "error", text: "The lookup returned data we could not use. Fill the fields by hand." });
+        else setNotice({ kind: "error", text: "Could not reach the lookup service. Try again, or fill the fields by hand." });
         return;
       }
-      const ref = payload.reference;
+      const ref: Reference = payload.reference;
       const nextTotal = typeof ref.total === "number" && ref.total > 0 ? ref.total : undefined;
       if (ref.title) setTitle(ref.title);
-      if (nextTotal) {
+      if (nextTotal !== undefined) {
         setTotal(String(nextTotal));
         setProgress(current => String(Math.min(nextTotal, Math.max(0, Math.trunc(Number(current) || 0)))));
       }
-      if (typeof ref.seasons === "number") setSeasons(String(ref.seasons));
-      if (ref.status) setStatus(ref.status);
+      if (isAnime) {
+        if (typeof ref.seasons === "number") setSeasons(String(ref.seasons));
+      } else if (typeof ref.volumes === "number") {
+        setVolumes(String(ref.volumes));
+      }
+      if (ref.status) {
+        setStatus(ref.status);
+        if (ref.status === "completed" && nextTotal !== undefined) setProgress(String(nextTotal));
+      }
       if (ref.genres?.length) setGenres(Array.from(new Set(ref.genres)));
-      if (ref.cover) setCover(ref.cover);
+      if (ref.cover && isHttpUrl(ref.cover)) { setCover({ kind: "remote", url: ref.cover }); setCoverUrl(ref.cover); }
       if (ref.synopsis) setSynopsis(ref.synopsis);
-      if (ref.year) setYear(String(ref.year));
+      if (typeof ref.year === "number" && Number.isInteger(ref.year) && ref.year >= 1900 && ref.year <= 2200) setYear(String(ref.year));
       setSaved(false);
-      setMessage(payload.source === "anilist"
-        ? "Filled from AniList — the metadata source Senpwai uses"
-        : "Filled from the local catalog. The live lookup was unreachable.");
+      setNotice({ kind: "info", text: sourceMessage(payload.source ?? "local", true) });
     } catch {
-      setMessage("Could not reach the reference service. Try again or fill the fields by hand.");
+      setNotice({ kind: "error", text: "Could not reach the lookup service. Try again, or fill the fields by hand." });
     } finally {
       setFetching(false);
     }
   }
 
-  function readImageFile(file: File | undefined, apply: (value: string) => void, target: "photo" | "panel") {
+  function onUrlChange(value: string, target: "cover" | "panel") {
+    clearFeedback();
+    if (target === "cover") {
+      setCoverUrl(value);
+      setCover(value.trim() && isHttpUrl(value) ? { kind: "remote", url: value.trim() } : null);
+    } else {
+      setPanelUrl(value);
+      setPanel(value.trim() && isHttpUrl(value) ? { kind: "remote", url: value.trim() } : null);
+    }
+  }
+
+  async function onImageFile(file: File | undefined, target: "cover" | "panel") {
     if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      setMessage(target === "panel" ? "Choose an image file for the manga panel" : "Choose an image file for the photo");
-      return;
+    const check = validateImageFile(file);
+    if (!check.ok) { setNotice({ kind: "error", text: check.error }); return; }
+    setUploading(target);
+    setNotice(null);
+    try {
+      const stored = await putImageFile(file);
+      if (target === "cover") { setCover({ kind: "local", assetId: stored.id }); setCoverUrl(""); }
+      else { setPanel({ kind: "local", assetId: stored.id }); setPanelUrl(""); }
+      setSaved(false);
+    } catch (error) {
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Could not store the image in this browser." });
+    } finally {
+      setUploading(null);
     }
-    if (file.size > MAX_PHOTO_BYTES) {
-      setMessage(target === "panel" ? "Panel image is too large. Use an image under 1.2 MB." : "Photo is too large. Use an image under 1.2 MB.");
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => { if (typeof reader.result === "string") { apply(reader.result); setSaved(false); setMessage(""); } };
-    reader.readAsDataURL(file);
   }
 
-  function onPhotoFile(file: File | undefined) {
-    readImageFile(file, setCover, "photo");
+  function removeImage(target: "cover" | "panel") {
+    clearFeedback();
+    if (target === "cover") { setCover(null); setCoverUrl(""); }
+    else { setPanel(null); setPanelUrl(""); }
   }
 
-  function onPanelFile(file: File | undefined) {
-    readImageFile(file, setPanel, "panel");
+  function applyCandidate(candidate: Entry) {
+    const result = changeEntry(entry.id, candidate, { confirmed: true });
+    if (!result.ok) { setNotice({ kind: "error", text: result.error }); setSaved(false); return; }
+    if (!result.save.ok) {
+      setNotice({ kind: "error", text: result.save.error ?? "Save failed. Changes are in memory only." });
+      setSaved(false);
+      return;
+    }
+    setTitle(candidate.title);
+    setTotal(String(candidate.total));
+    setStatus(candidate.status);
+    setProgress(String(candidate.progress));
+    setScore(candidate.score === null ? "" : String(candidate.score));
+    setCover(candidate.cover ?? null);
+    setCoverUrl(candidate.cover?.kind === "remote" ? candidate.cover.url : "");
+    setPanel(candidate.panel ?? null);
+    setPanelUrl(candidate.panel?.kind === "remote" ? candidate.panel.url : "");
+    setSynopsis(candidate.synopsis);
+    setNotes(candidate.notes ?? "");
+    setYear(String(candidate.year));
+    if (isAnime) setSeasons(candidate.seasons !== undefined ? String(candidate.seasons) : "");
+    else setVolumes(candidate.volumes !== undefined ? String(candidate.volumes) : "");
+    setGenres(candidate.genres);
+    setNotice(null);
+    setSaved(true);
   }
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const totalNum = Math.max(1, Math.trunc(Number(total) || entry.total || 1));
-    const seasonsNum = Math.max(0, Math.trunc(Number(seasons) || 0));
-    const nextProgress = status === "completed" ? totalNum : clampProgress(progress, totalNum);
-    const nextTitle = title.trim() || entry.title;
-    const nextCover = cover.trim();
-    const nextPanel = panel.trim();
-    const nextSynopsis = synopsis.trim();
-    const nextYear = Math.max(1900, Math.min(2200, Math.trunc(Number(year) || entry.year)));
-    const nextScore = parseScore(score);
-    changeEntry(entry.id, {
-      title: nextTitle,
-      total: totalNum,
-      seasons: seasonsNum,
-      status,
-      progress: nextProgress,
-      score: nextScore,
+    clearFeedback();
+    if (coverUrl.trim() && !isHttpUrl(coverUrl)) { setNotice({ kind: "error", text: "Cover must be an http(s) image link or an uploaded image." }); return; }
+    if (panelUrl.trim() && !isHttpUrl(panelUrl)) { setNotice({ kind: "error", text: "Panel must be an http(s) image link or an uploaded image." }); return; }
+
+    const totalNum = Number(total);
+    const progressNum = Number(progress);
+    const plan = planTransition(entry, { status, progress: progressNum, total: totalNum });
+    if (!plan.ok) { setNotice({ kind: "error", text: plan.error }); return; }
+
+    const countText = countValue.trim();
+    const countNum = countText === "" ? undefined : Number(countText);
+    const scoreText = score.trim();
+    const raw = {
+      id: entry.id,
+      title: title.trim(),
+      type: entry.type,
+      status: plan.status,
+      progress: plan.progress,
+      total: plan.total,
+      ...(isAnime ? { seasons: countNum } : { volumes: countNum }),
+      cover: cover ?? null,
+      panel: panel ?? null,
+      score: scoreText === "" ? null : Number(scoreText),
+      favorite: entry.favorite,
+      year: Number(year),
+      format: entry.format || formatDefault(entry.type),
       genres,
-      cover: nextCover || null,
-      panel: nextPanel || null,
-      synopsis: nextSynopsis,
-      year: nextYear,
+      synopsis: synopsis.trim(),
       notes,
-    });
-    setTitle(nextTitle);
-    setTotal(String(totalNum));
-    setSeasons(String(seasonsNum));
-    setProgress(String(nextProgress));
-    setCover(nextCover);
-    setPanel(nextPanel);
-    setSynopsis(nextSynopsis);
-    setYear(String(nextYear));
-    setScore(nextScore === null ? "" : String(nextScore));
-    setSaved(true);
+      art: entry.art,
+    };
+    const validated = validateEntryInput(raw);
+    if (!validated.ok) {
+      setNotice({ kind: "error", text: validated.errors.join(" ") });
+      return;
+    }
+    const candidate = validated.value;
+    if (plan.requiresConfirm) {
+      setPendingConfirm({ message: plan.requiresConfirm.message, commit: () => applyCandidate(candidate) });
+      return;
+    }
+    applyCandidate(candidate);
   }
 
-  const totalText = totalLabel(entry.type);
-  const seasonText = seasonsLabel(entry.type);
+  const coverPreviewBroken = Boolean(coverPreview.src && failedPreview === coverPreview.src);
+  const panelPreviewBroken = Boolean(panelPreview.src && failedPanelPreview === panelPreview.src);
+  const errorId = "entry-editor-error";
 
-  return <form className="edit-form" onSubmit={handleSubmit}>
-    <div className="reference-row full">
-      <label className="search-input"><Wand2 size={16}/><input value={lookupTitle} onChange={event => setLookupTitle(event.target.value)} placeholder="Look up a title on Senpwai / AniList" aria-label="Reference title"/></label>
-      <Button type="button" onClick={fetchReference} disabled={fetching}>{fetching ? "Looking up…" : "Fetch reference"}</Button>
-    </div>
-    <p className="reference-note full">Title search. senpwai.com has no public data API; Senpwai reads anime data from AniList, so this lookup asks AniList from the app server and falls back to the local catalog when offline.</p>
-    {message && <p className="notice full" role="status">{message}</p>}
+  return <>
+    <form className="edit-form" onSubmit={handleSubmit} noValidate>
+      <div className="reference-row full">
+        <label className="search-input"><Wand2 size={16}/><input value={lookupTitle} onChange={event => setLookupTitle(event.target.value)} placeholder="Look up a title on AniList" aria-label="Reference title"/></label>
+        <Button type="button" onClick={fetchReference} disabled={fetching}>{fetching ? "Looking up…" : "Fetch reference"}</Button>
+      </div>
+      <p className="reference-note full">Title lookup asks AniList from the app server. If AniList is unreachable, it uses the local catalog for the same media type. Check the results and edit them before you save.</p>
+      {notice && <p className={`form-message full is-${notice.kind}`} role={notice.kind === "error" ? "alert" : "status"} id={errorId}>{notice.text}</p>}
 
-    <label className="field-label">{entry.type === "anime" ? "Anime" : entry.type === "manga" ? "Manga" : entry.type === "manhua" ? "Manhua" : "Manhwa"} name<input value={title} onChange={event => { setTitle(event.target.value); setSaved(false); }} required maxLength={100}/></label>
-    <label className="field-label">Status<select value={status} onChange={event => onStatusChange(event.target.value as Status)}>{statusList.map(value => <option key={value} value={value}>{statusLabels[value]}</option>)}</select></label>
+      <label className="field-label">{entry.type === "anime" ? "Anime" : entry.type === "manga" ? "Manga" : entry.type === "manhua" ? "Manhua" : "Manhwa"} name<input value={title} onChange={event => { setTitle(event.target.value); clearFeedback(); }} required maxLength={120}/></label>
+      <label className="field-label">Status<select value={status} onChange={event => onStatusChange(event.target.value as Status)}>{statusList.map(value => <option key={value} value={value}>{statusLabels[value]}</option>)}</select></label>
 
-    <label className="field-label">{totalText}<input type="number" min={1} max={100000} value={total} onChange={event => onTotalChange(event.target.value)} required/></label>
-    <label className="field-label">{seasonText}<input type="number" min={0} max={200} value={seasons} onChange={event => { setSeasons(event.target.value); setSaved(false); }} placeholder="0"/></label>
+      <label className="field-label">{totalLabel(entry.type)}<input type="number" min={1} max={100000} step={1} value={total} onChange={event => onTotalChange(event.target.value)} required/></label>
+      <label className="field-label">{countLabel(entry.type)}<input type="number" min={0} max={200} step={1} value={countValue} onChange={event => { setCountValue(event.target.value); clearFeedback(); }} placeholder="0"/></label>
 
-    <label className="field-label">{unitSingular(entry.type)[0].toUpperCase() + unitSingular(entry.type).slice(1)}s completed<input type="number" min={0} value={progress} onChange={event => { setProgress(event.target.value); setSaved(false); }} required/></label>
-    <label className="field-label">Release year<input type="number" min={1900} max={2200} value={year} onChange={event => { setYear(event.target.value); setSaved(false); }} required/></label>
-    <label className="field-label">Score (1–10)<input type="number" min={1} max={10} step={1} value={score} onChange={event => { setScore(event.target.value); setSaved(false); }} placeholder="Not rated"/></label>
+      <label className="field-label">{progressLabel(entry.type)}<input type="number" min={0} max={Math.max(1, Number(total) || entry.total)} step={1} value={progress} onChange={event => { setProgress(event.target.value); clearFeedback(); }} required/></label>
+      <label className="field-label">Release year<input type="number" min={1900} max={2200} step={1} value={year} onChange={event => { setYear(event.target.value); clearFeedback(); }} required/></label>
+      <label className="field-label">Score (1–10)<input type="number" min={1} max={10} step={1} value={score} onChange={event => { setScore(event.target.value); clearFeedback(); }} placeholder="Not rated"/></label>
 
-    <div className="field-label full">Photo
-      <div className="photo-row">
-        {cover && failedPreview !== cover ? <div className="photo-preview"><Image src={cover} alt={`Cover preview for ${title}`} width={156} height={234} unoptimized onError={() => setFailedPreview(cover)}/></div> : <div className="photo-preview is-empty"><ImagePlus size={20}/></div>}
-        <div className="photo-fields">
-          <input value={cover.startsWith("data:") ? "Uploaded image" : cover} onChange={event => { setCover(event.target.value); setSaved(false); }} placeholder="Image URL (https://…)" aria-label="Photo URL"/>
-          <div className="photo-actions">
-            <label className="button photo-upload">Upload image<input type="file" accept="image/*" onChange={event => onPhotoFile(event.target.files?.[0])}/></label>
-            {cover && <Button type="button" onClick={() => { setCover(""); setSaved(false); }}>Remove photo</Button>}
+      <div className="field-label full">Cover
+        <div className="photo-row">
+          {coverPreview.src && !coverPreviewBroken
+            ? <div className="photo-preview"><Image src={coverPreview.src} alt={`Cover preview for ${title || entry.title}`} width={156} height={234} unoptimized onError={() => setFailedPreview(coverPreview.src)}/></div>
+            : <div className="photo-preview is-empty"><ImagePlus size={20}/></div>}
+          <div className="photo-fields">
+            <input
+              value={cover?.kind === "local" ? "Uploaded image (stored in this browser)" : coverUrl}
+              readOnly={cover?.kind === "local"}
+              onChange={event => onUrlChange(event.target.value, "cover")}
+              placeholder="Image URL (https://…)"
+              aria-label="Cover image URL"
+            />
+            <div className="photo-actions">
+              <label className="button photo-upload">Upload cover<input type="file" accept="image/jpeg,image/png,image/webp,image/avif" disabled={uploading === "cover"} onChange={event => { const file = event.target.files?.[0]; event.currentTarget.value = ""; void onImageFile(file, "cover"); }}/></label>
+              {(cover || coverUrl) && <Button type="button" onClick={() => removeImage("cover")}>Remove cover</Button>}
+            </div>
+            <p className="field-hint">JPEG, PNG, WebP or AVIF. Maximum 2 MB. Uploaded images stay in this browser. {uploading === "cover" ? "Storing image…" : ""}</p>
           </div>
         </div>
       </div>
-    </div>
 
-    {entry.type === "manga" && <div className="field-label full">Manga panel
-      <div className="photo-row">
-        {panel && failedPanelPreview !== panel ? <div className="photo-preview is-panel"><Image src={panel} alt={`Manga panel preview for ${title}`} width={320} height={200} unoptimized onError={() => setFailedPanelPreview(panel)}/></div> : <div className="photo-preview is-panel is-empty"><ImagePlus size={20}/></div>}
-        <div className="photo-fields">
-          <input value={panel.startsWith("data:") ? "Uploaded panel image" : panel} onChange={event => { setPanel(event.target.value); setSaved(false); }} placeholder="Panel image URL (https://…)" aria-label="Manga panel image URL"/>
-          <div className="photo-actions">
-            <label className="button photo-upload">Upload panel<input type="file" accept="image/*" onChange={event => onPanelFile(event.target.files?.[0])}/></label>
-            {panel && <Button type="button" onClick={() => { setPanel(""); setSaved(false); }}>Remove panel</Button>}
+      {entry.type === "manga" && <div className="field-label full">Manga panel
+        <div className="photo-row">
+          {panelPreview.src && !panelPreviewBroken
+            ? <div className="photo-preview is-panel"><Image src={panelPreview.src} alt={`Manga panel preview for ${title || entry.title}`} width={320} height={200} unoptimized onError={() => setFailedPanelPreview(panelPreview.src)}/></div>
+            : <div className="photo-preview is-panel is-empty"><ImagePlus size={20}/></div>}
+          <div className="photo-fields">
+            <input
+              value={panel?.kind === "local" ? "Uploaded panel image (stored in this browser)" : panelUrl}
+              readOnly={panel?.kind === "local"}
+              onChange={event => onUrlChange(event.target.value, "panel")}
+              placeholder="Panel image URL (https://…)"
+              aria-label="Manga panel image URL"
+            />
+            <div className="photo-actions">
+              <label className="button photo-upload">Upload panel<input type="file" accept="image/jpeg,image/png,image/webp,image/avif" disabled={uploading === "panel"} onChange={event => { const file = event.target.files?.[0]; event.currentTarget.value = ""; void onImageFile(file, "panel"); }}/></label>
+              {(panel || panelUrl) && <Button type="button" onClick={() => removeImage("panel")}>Remove panel</Button>}
+            </div>
+            <p className="field-hint">Shown behind this title on the Manga library page. Leave it empty to use the cover collage. JPEG, PNG, WebP or AVIF, maximum 2 MB.</p>
           </div>
-          <p className="field-hint">Shown behind this title on the Manga library page. Leave it empty to use the cover collage.</p>
+        </div>
+      </div>}
+
+      <div className="field-label full">Genres
+        <div className="genre-picker" role="group" aria-label="Genres">
+          {allGenres.map(genre => {
+            const selected = genres.includes(genre);
+            return <button type="button" key={genre} className={`chip ${selected ? "is-selected" : ""}`} aria-pressed={selected} onClick={() => toggleGenre(genre)}>{genre}</button>;
+          })}
         </div>
       </div>
-    </div>}
 
-    <div className="field-label full">Genres
-      <div className="genre-picker" role="group" aria-label="Genres">
-        {allGenres.map(genre => {
-          const selected = genres.includes(genre);
-          return <button type="button" key={genre} className={`chip ${selected ? "is-selected" : ""}`} aria-pressed={selected} onClick={() => toggleGenre(genre)}>{genre}</button>;
-        })}
+      <label className="field-label full">Synopsis<textarea value={synopsis} onChange={event => { setSynopsis(event.target.value); clearFeedback(); }} rows={3} maxLength={5000}/></label>
+      <label className="field-label full">Personal notes<textarea value={notes} onChange={event => { setNotes(event.target.value); clearFeedback(); }} rows={3} maxLength={5000}/></label>
+
+      <div className="form-actions full">
+        <Button variant="primary" type="submit" disabled={uploading !== null}>Save changes</Button>
+        <Button type="button" onClick={onDelete}><Trash2 size={14}/> Delete title</Button>
+        {saved && <span role="status" className="notice">Changes saved locally</span>}
       </div>
-    </div>
-
-    <label className="field-label full">Synopsis<textarea value={synopsis} onChange={event => { setSynopsis(event.target.value); setSaved(false); }} rows={3}/></label>
-    <label className="field-label full">Personal notes<textarea value={notes} onChange={event => { setNotes(event.target.value); setSaved(false); }} rows={3}/></label>
-
-    <div className="form-actions full">
-      <Button variant="primary" type="submit">Save changes</Button>
-      <Button type="button" onClick={onDelete}><Trash2 size={14}/> Delete title</Button>
-      {saved && <span role="status" className="notice">Changes saved locally</span>}
-    </div>
-  </form>;
+    </form>
+    {pendingConfirm && <Dialog open onOpenChange={open => { if (!open) setPendingConfirm(null); }} title="Confirm status change">
+      <p className="sheet-copy">{pendingConfirm.message}</p>
+      <div className="actions">
+        <Button onClick={() => setPendingConfirm(null)}>Cancel</Button>
+        <Button variant="primary" onClick={() => { const action = pendingConfirm.commit; setPendingConfirm(null); action(); }}>Confirm</Button>
+      </div>
+    </Dialog>}
+  </>;
 }

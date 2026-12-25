@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { BarChart3, BookOpen, Layers, LayoutDashboard, Menu, ScrollText, Search, Settings2, Tv, X } from "lucide-react";
-import { useDemoStore } from "@/lib/demo-store";
+import { initStore, useDemoStore } from "@/lib/demo-store";
 import { RouteSweep, useReduced, useReveal } from "./anime-motion";
 import { SearchPalette } from "./search-palette";
 
@@ -24,8 +24,10 @@ export function AppFrame({ children }: { children: ReactNode }) {
   const key = pathname;
   const [menu, setMenu] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const { reduceMotion, compact } = useDemoStore();
+  const { reduceMotion, compact, storage } = useDemoStore();
   const reduced = useReduced();
+
+  useEffect(() => { void initStore(); }, []);
   const pageRef = useRef<HTMLElement>(null);
   const [shown, setShown] = useState<{ key: string; node: ReactNode }>({ key, node: children });
   const [phase, setPhase] = useState<"idle" | "leaving" | "entering">("idle");
@@ -111,9 +113,10 @@ export function AppFrame({ children }: { children: ReactNode }) {
         <div className="crumb"><span className="mono">Archive</span><span className="crumb-slash">/</span><span className="mono crumb-current">{label}</span></div>
         <div className="top-actions">
           <button type="button" className="search-trigger" aria-label="Search titles and pages" aria-haspopup="dialog" onClick={() => setSearchOpen(true)}><Search size={16}/><span className="search-trigger-label">Search</span><kbd>Ctrl K</kbd></button>
-          <span className="live-pill"><i/>Local demo</span>
+          <span className="live-pill" title="Stored on this device"><i/>Local archive</span>
         </div>
       </header>
+      {storage.status !== "saved" && <div className={`save-banner is-${storage.status}`} role={storage.status === "save-failed" || storage.status === "corrupt" ? "alert" : "status"}>{storage.message}</div>}
       <main ref={pageRef} className={`page page-${displaySection} ${compact ? "is-compact" : ""}`}>
         <div key={displayKey} className={`page-stage${stageClass}`}>
           {displayNode}

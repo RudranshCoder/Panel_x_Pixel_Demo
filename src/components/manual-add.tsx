@@ -1,40 +1,52 @@
 "use client";
 import { useState } from "react";
-import { Wand2 } from "lucide-react";
-import type { Entry, MediaType } from "@/types/library";
-import { seasonsLabel, unitSingular } from "@/types/library";
+import Image from "next/image";
+import { ImagePlus, Wand2 } from "lucide-react";
+import type { ArtworkRef, Entry, MediaType } from "@/types/library";
+import { countLabel, totalLabel, unitSingular } from "@/types/library";
 import { genreOptions } from "@/data/genres";
-import { newActivity, pushActivity, updateDemo } from "@/lib/demo-store";
+import { newActivity, pushActivity, updateDemo, useDemoStore } from "@/lib/demo-store";
 import { Button, Dialog } from "./ui";
+import { useArtworkUrl } from "./artwork";
+import { putImageFile, validateImageFile } from "@/lib/image-store";
+import { isHttpUrl, validateEntryInput } from "@/lib/validation";
+import { isValidReferencePayload, type Reference } from "@/lib/metadata";
 
-type ReferencePayload = {
-  title?: string;
-  total?: number;
-  seasons?: number;
-  genres?: string[];
-  cover?: string | null;
-  synopsis?: string;
-  year?: number;
-};
+type Notice = { kind: "info" | "error"; text: string };
+type LookupPayload = { ok?: boolean; source?: string; reference?: unknown; error?: string };
 
-function totalLabel(type: MediaType) {
-  return type === "anime" ? "Total episodes" : type === "manga" || type === "manhua" ? "Total chapters" : "Total pages or chapters";
+function defaultFormat(type: MediaType) {
+  return type === "anime" ? "TV series" : type === "manhwa" ? "Webtoon" : type === "manhua" ? "Full-color comic" : "Manga";
 }
 
-export function ManualAddDialog({ onOpenChange, onAdded, initialType = "anime" }: { onOpenChange: (open: boolean) => void; onAdded: (title: string) => void; initialType?: MediaType }) {
+function newId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+export function ManualAddDialog({ onOpenChange, onAdded, initialType = "anime" }: { onOpenChange: (open: boolean) => void; onAdded: (title: string, saved: boolean, error?: string) => void; initialType?: MediaType }) {
+  const { entries } = useDemoStore();
   const [type, setType] = useState<MediaType>(initialType);
   const [title, setTitle] = useState("");
   const [total, setTotal] = useState("12");
   const [seasons, setSeasons] = useState("");
+  const [volumes, setVolumes] = useState("");
   const [year, setYear] = useState("2025");
   const [genres, setGenres] = useState<string[]>([]);
   const [synopsis, setSynopsis] = useState("");
-  const [cover, setCover] = useState("");
+  const [cover, setCover] = useState<ArtworkRef | null>(null);
+  const [coverUrl, setCoverUrl] = useState("");
   const [lookupTitle, setLookupTitle] = useState("");
   const [fetching, setFetching] = useState(false);
-  const [message, setMessage] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [failedPreview, setFailedPreview] = useState<string | null>(null);
 
+  const coverPreview = useArtworkUrl(cover);
   const allGenres = Array.from(new Set([...genreOptions, ...genres]));
+  const isAnime = type === "anime";
+  const countValue = isAnime ? seasons : volumes;
+  const setCountValue = isAnime ? setSeasons : setVolumes;
 
   function toggleGenre(genre: string) {
     setGenres(current => current.includes(genre) ? current.filter(item => item !== genre) : [...current, genre]);
@@ -42,78 +54,140 @@ export function ManualAddDialog({ onOpenChange, onAdded, initialType = "anime" }
 
   async function fetchReference() {
     const query = lookupTitle.trim() || title.trim();
-    if (!query) { setMessage("Enter a title to look up"); return; }
+    if (!query) { setNotice({ kind: "error", text: "Enter a title to look up." }); return; }
     setFetching(true);
-    setMessage("");
+    setNotice(null);
     try {
       const response = await fetch(`/api/reference?title=${encodeURIComponent(query)}&type=${type}`);
-      const payload = await response.json() as { ok?: boolean; source?: string; reference?: ReferencePayload; error?: string };
-      if (!response.ok || !payload.ok || !payload.reference) {
-        setMessage(payload.error ?? "No match found");
+      let payload: LookupPayload | null = null;
+      try { payload = await response.json() as LookupPayload; } catch { payload = null; }
+      if (!response.ok || !payload || payload.ok !== true || !isValidReferencePayload(payload.reference)) {
+        if (payload?.error) setNotice({ kind: "error", text: payload.error });
+        else if (response.status === 404) setNotice({ kind: "error", text: "No matching title found. Check the spelling or fill the fields by hand." });
+        else if (response.ok) setNotice({ kind: "error", text: "The lookup returned data we could not use. Fill the fields by hand." });
+        else setNotice({ kind: "error", text: "Could not reach the lookup service. Try again, or fill the fields by hand." });
         return;
       }
-      const ref = payload.reference;
+      const ref: Reference = payload.reference;
       if (ref.title) { setTitle(ref.title); setLookupTitle(ref.title); }
       if (typeof ref.total === "number" && ref.total > 0) setTotal(String(ref.total));
-      if (typeof ref.seasons === "number") setSeasons(String(ref.seasons));
+      if (isAnime) {
+        if (typeof ref.seasons === "number") setSeasons(String(ref.seasons));
+      } else if (typeof ref.volumes === "number") {
+        setVolumes(String(ref.volumes));
+      }
       if (ref.genres?.length) setGenres(Array.from(new Set(ref.genres)));
-      if (ref.cover) setCover(ref.cover);
+      if (ref.cover && isHttpUrl(ref.cover)) { setCover({ kind: "remote", url: ref.cover }); setCoverUrl(ref.cover); }
       if (ref.synopsis) setSynopsis(ref.synopsis);
-      if (ref.year) setYear(String(ref.year));
-      setMessage(payload.source === "anilist"
-        ? "Filled from AniList — the metadata source Senpwai uses"
-        : "Filled from the local catalog. The live lookup was unreachable.");
+      if (typeof ref.year === "number" && Number.isInteger(ref.year) && ref.year >= 1900 && ref.year <= 2200) setYear(String(ref.year));
+      const hint = " Check the fields and edit them before you add the title.";
+      setNotice({
+        kind: "info",
+        text: payload.source === "anilist" ? `Filled from AniList.${hint}` : `AniList did not respond. Filled from the local catalog.${hint}`,
+      });
     } catch {
-      setMessage("Could not reach the reference service. Try again or fill the fields by hand.");
+      setNotice({ kind: "error", text: "Could not reach the lookup service. Try again, or fill the fields by hand." });
     } finally {
       setFetching(false);
+    }
+  }
+
+  function onUrlChange(value: string) {
+    setCoverUrl(value);
+    setCover(value.trim() && isHttpUrl(value) ? { kind: "remote", url: value.trim() } : null);
+  }
+
+  async function onImageFile(file: File | undefined) {
+    if (!file) return;
+    const check = validateImageFile(file);
+    if (!check.ok) { setNotice({ kind: "error", text: check.error }); return; }
+    setUploading(true);
+    setNotice(null);
+    try {
+      const stored = await putImageFile(file);
+      setCover({ kind: "local", assetId: stored.id });
+      setCoverUrl("");
+    } catch (error) {
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Could not store the image in this browser." });
+    } finally {
+      setUploading(false);
     }
   }
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const nextTitle = title.trim();
-    if (!nextTitle) return;
-    const nextTotal = Math.max(1, Math.trunc(Number(total) || 1));
-    const nextSeasons = Math.max(0, Math.trunc(Number(seasons) || 0));
-    const nextYear = Math.max(1900, Math.min(2200, Math.trunc(Number(year) || 2025)));
-    const entry: Entry = {
-      id: crypto.randomUUID(),
+    if (coverUrl.trim() && !isHttpUrl(coverUrl)) { setNotice({ kind: "error", text: "Cover must be an http(s) image link or an uploaded image." }); return; }
+    if (entries.some(entry => entry.type === type && entry.title.trim().toLowerCase() === nextTitle.toLowerCase())) {
+      setNotice({ kind: "error", text: `"${nextTitle || "This title"}" is already in your ${type} library.` });
+      return;
+    }
+    const countText = countValue.trim();
+    const raw = {
+      id: newId(),
       title: nextTitle,
       type,
       status: "planned",
       progress: 0,
-      total: nextTotal,
-      seasons: nextSeasons,
+      total: Number(total),
+      ...(isAnime ? { seasons: countText === "" ? undefined : Number(countText) } : { volumes: countText === "" ? undefined : Number(countText) }),
+      cover: cover ?? null,
+      panel: null,
       score: null,
       favorite: false,
-      year: nextYear,
-      format: type === "anime" ? "TV series" : type === "manhwa" ? "Webtoon" : type === "manhua" ? "Full-color comic" : "Manga",
+      year: Number(year),
+      format: defaultFormat(type),
       genres,
       synopsis: synopsis.trim(),
-      cover: cover.trim() || null,
       art: "forest",
     };
-    updateDemo(state => pushActivity({ ...state, entries: [entry, ...state.entries] }, newActivity(entry, "added", "Added to library")));
-    onAdded(nextTitle);
+    const validated = validateEntryInput(raw);
+    if (!validated.ok) { setNotice({ kind: "error", text: validated.errors.join(" ") }); return; }
+    const entry: Entry = validated.value;
+    const result = updateDemo(state => pushActivity({ ...state, entries: [entry, ...state.entries] }, newActivity(entry, "added", "Added to library")));
+    onAdded(entry.title, result.ok, result.ok ? undefined : (result.error ?? "Save failed. Changes are in memory only."));
     onOpenChange(false);
   }
 
   const completedUnit = unitSingular(type);
+  const previewBroken = Boolean(coverPreview.src && failedPreview === coverPreview.src);
 
   return <Dialog open onOpenChange={onOpenChange} title="Add a title">
-    <form onSubmit={handleSubmit}>
+    <form onSubmit={handleSubmit} noValidate>
       <div className="reference-row">
-        <label className="search-input"><Wand2 size={16}/><input value={lookupTitle} onChange={event => setLookupTitle(event.target.value)} placeholder="Look up a title on Senpwai / AniList" aria-label="Reference title"/></label>
+        <label className="search-input"><Wand2 size={16}/><input value={lookupTitle} onChange={event => setLookupTitle(event.target.value)} placeholder="Look up a title on AniList" aria-label="Reference title"/></label>
         <Button type="button" onClick={fetchReference} disabled={fetching}>{fetching ? "Looking up…" : "Fetch reference"}</Button>
       </div>
-      {message && <p className="notice" role="status">{message}</p>}
+      <p className="reference-note">Title lookup asks AniList. If it is unreachable, it uses the local catalog for the same media type.</p>
+      {notice && <p className={`form-message is-${notice.kind}`} role={notice.kind === "error" ? "alert" : "status"}>{notice.text}</p>}
 
-      <label className="field-label">Title<input name="title" value={title} onChange={event => setTitle(event.target.value)} required maxLength={100} autoFocus/></label>
+      <label className="field-label">Title<input name="title" value={title} onChange={event => setTitle(event.target.value)} required maxLength={120} autoFocus/></label>
       <label className="field-label">Media type<select name="type" value={type} onChange={event => setType(event.target.value as MediaType)}><option value="anime">Anime</option><option value="manga">Manga</option><option value="manhwa">Manhwa</option><option value="manhua">Manhua</option></select></label>
-      <label className="field-label">{totalLabel(type)}<input name="total" type="number" min={1} max={100000} value={total} onChange={event => setTotal(event.target.value)} required/></label>
-      <label className="field-label">{seasonsLabel(type)}<input name="seasons" type="number" min={0} max={200} value={seasons} onChange={event => setSeasons(event.target.value)} placeholder="0"/></label>
-      <label className="field-label">Release year<input name="year" type="number" min={1900} max={2200} value={year} onChange={event => setYear(event.target.value)} required/></label>
+      <label className="field-label">{totalLabel(type)}<input name="total" type="number" min={1} max={100000} step={1} value={total} onChange={event => setTotal(event.target.value)} required/></label>
+      <label className="field-label">{countLabel(type)}<input name={isAnime ? "seasons" : "volumes"} type="number" min={0} max={200} step={1} value={countValue} onChange={event => setCountValue(event.target.value)} placeholder="0"/></label>
+      <label className="field-label">Release year<input name="year" type="number" min={1900} max={2200} step={1} value={year} onChange={event => setYear(event.target.value)} required/></label>
+
+      <div className="field-label">Cover
+        <div className="photo-row">
+          {coverPreview.src && !previewBroken
+            ? <div className="photo-preview"><Image src={coverPreview.src} alt="Cover preview" width={156} height={234} unoptimized onError={() => setFailedPreview(coverPreview.src)}/></div>
+            : <div className="photo-preview is-empty"><ImagePlus size={20}/></div>}
+          <div className="photo-fields">
+            <input
+              value={cover?.kind === "local" ? "Uploaded image (stored in this browser)" : coverUrl}
+              readOnly={cover?.kind === "local"}
+              onChange={event => onUrlChange(event.target.value)}
+              placeholder="Image URL (https://…)"
+              aria-label="Cover image URL"
+            />
+            <div className="photo-actions">
+              <label className="button photo-upload">Upload cover<input type="file" accept="image/jpeg,image/png,image/webp,image/avif" disabled={uploading} onChange={event => { const file = event.target.files?.[0]; event.currentTarget.value = ""; void onImageFile(file); }}/></label>
+              {(cover || coverUrl) && <Button type="button" onClick={() => { setCover(null); setCoverUrl(""); }}>Remove cover</Button>}
+            </div>
+            <p className="field-hint">JPEG, PNG, WebP or AVIF. Maximum 2 MB. Uploaded images stay in this browser. {uploading ? "Storing image…" : ""}</p>
+          </div>
+        </div>
+      </div>
 
       <div className="field-label">Genres
         <div className="genre-picker" role="group" aria-label="Genres">
@@ -124,9 +198,9 @@ export function ManualAddDialog({ onOpenChange, onAdded, initialType = "anime" }
         </div>
       </div>
 
-      <label className="field-label">Synopsis<textarea value={synopsis} onChange={event => setSynopsis(event.target.value)} rows={3}/></label>
-      <p className="reference-note">Starts as planned with 0 {completedUnit === "episode" ? "episodes" : "chapters"} completed</p>
-      <Button variant="primary" type="submit" className="sheet-submit">Add title</Button>
+      <label className="field-label">Synopsis<textarea value={synopsis} onChange={event => setSynopsis(event.target.value)} rows={3} maxLength={5000}/></label>
+      <p className="reference-note">Starts as Planned with 0 {completedUnit === "episode" ? "episodes" : "chapters"} completed</p>
+      <Button variant="primary" type="submit" className="sheet-submit" disabled={uploading}>Add title</Button>
     </form>
   </Dialog>;
 }

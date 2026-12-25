@@ -1,7 +1,35 @@
 "use client";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import Image from "next/image";
-import type { Artwork } from "@/types/library";
+import type { Artwork, ArtworkRef } from "@/types/library";
+import { getImage } from "@/lib/image-store";
+
+/** Loads a remote image URL or a local image from IndexedDB. Object URLs are revoked when the ref changes. */
+export function useArtworkUrl(ref: ArtworkRef | null | undefined): { src: string | null; loading: boolean } {
+  const remoteUrl = ref && ref.kind === "remote" ? ref.url : null;
+  const assetId = ref && ref.kind === "local" ? ref.assetId : null;
+  const [local, setLocal] = useState<{ assetId: string; src: string | null; loading: boolean } | null>(null);
+  useEffect(() => {
+    if (!assetId) return;
+    let cancelled = false;
+    let url: string | null = null;
+    getImage(assetId).then(record => {
+      if (cancelled) return;
+      if (!record) { setLocal({ assetId, src: null, loading: false }); return; }
+      url = URL.createObjectURL(record.blob);
+      setLocal({ assetId, src: url, loading: false });
+    }).catch(() => {
+      if (!cancelled) setLocal({ assetId, src: null, loading: false });
+    });
+    return () => { cancelled = true; if (url) URL.revokeObjectURL(url); };
+  }, [assetId]);
+  if (remoteUrl !== null) return { src: remoteUrl, loading: false };
+  if (assetId) {
+    const active = local && local.assetId === assetId ? local : null;
+    return { src: active?.src ?? null, loading: active ? active.loading : true };
+  }
+  return { src: null, loading: false };
+}
 
 const palettes: Record<Artwork, [string, string, string, string, string]> = {
   sunset: ["#d76446", "#ecaa72", "#85443e", "#482d35", "#201e2a"],
@@ -36,12 +64,14 @@ const widePrintByTitle: Record<string, number> = {
   "fullmetal-alchemist-brotherhood": 56142, "death-note": 45294, "one-piece": 56906,
   "sweet-home": 55053, "the-god-of-high-school": 36521, naruto: 37282, dandadan: 56143,
 };
-export function ArtworkScene({ art, poster = false, entryId, cover }: { art: Artwork; poster?: boolean; entryId?: string; cover?: string | null }) {
+export function ArtworkScene({ art, poster = false, entryId, cover, eager = false }: { art: Artwork; poster?: boolean; entryId?: string; cover?: ArtworkRef | null; eager?: boolean }) {
   const id = useId().replace(/:/g, "");
-  const [failedCover, setFailedCover] = useState<string | null>(null);
-  if (cover && failedCover !== cover) return <Image className="artwork-scene print-art" src={cover} alt="" width={600} height={900} unoptimized onError={() => setFailedCover(cover)}/>;
+  const { src } = useArtworkUrl(cover);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const loading = eager ? "eager" as const : undefined;
+  if (src && failedSrc !== src) return <Image className="artwork-scene print-art" src={src} alt="" width={600} height={900} unoptimized loading={loading} onError={() => setFailedSrc(src)}/>;
   const print = entryId ? (!poster && widePrintByTitle[entryId]) || printByTitle[entryId] : undefined;
-  if (print) return <Image className="artwork-scene print-art" src={`/art/${print}.jpg`} alt="" width={600} height={625} unoptimized/>;
+  if (print) return <Image className="artwork-scene print-art" src={`/art/${print}.jpg`} alt="" width={600} height={625} unoptimized loading={loading}/>;
   const [sky, light, far, mid, ink] = palettes[art];
   const prefix = `scene-${id}`;
   return <svg className="artwork-scene" viewBox={poster ? "145 0 310 440" : "0 0 600 400"} preserveAspectRatio="xMidYMid slice" role="img" aria-label={`${art} landscape illustration`}>

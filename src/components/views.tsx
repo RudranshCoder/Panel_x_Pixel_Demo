@@ -2,7 +2,8 @@
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Heart, Plus, RotateCcw, Search, SlidersHorizontal, Star } from "lucide-react";
-import { resetDemo, undoActivity, updateDemo, useDemoStore } from "@/lib/demo-store";
+import { markBackup, resetDemo, restoreBackup, undoActivity, updateDemo, useDemoStore } from "@/lib/demo-store";
+import { LARGE_EXPORT_BYTES, LARGE_IMPORT_BYTES, MAX_IMPORT_FILE_BYTES, createBackup, validateBackup, type BackupFile } from "@/lib/backup";
 import type { ActivityItem, Entry, MediaType, Status } from "@/types/library";
 import { statusLabels, unit } from "@/types/library";
 import { ArtworkScene } from "./artwork";
@@ -172,7 +173,7 @@ export function Dashboard() {
               } as React.CSSProperties;
               if (distance === 0) return <div key={entry.id} className="hero-card is-active" style={style}>
                 <Link className="hero-card-link" href={`/title/${entry.id}`} aria-label={`Open ${entry.title}`} onClick={event => { if (dragged.current) event.preventDefault(); }}>
-                  <ArtworkScene art={entry.art} entryId={entry.id} poster cover={entry.cover}/>
+                  <ArtworkScene art={entry.art} entryId={entry.id} poster cover={entry.cover} eager/>
                   <span className="hero-card-index mono">{index + 1}</span>
                   <span className="hero-caption"><small className="mono">{nowLabel}</small><strong>{entry.title}</strong></span>
                 </Link>
@@ -230,7 +231,7 @@ export function LibraryView({ type }: { type: MediaType }) {
     </header>
     {notice && <p className="notice" role="status">{notice}</p>}
     {type === "anime" && spotlight && <section className="spotlight" data-reveal>
-      <div className="spotlight-art"><ArtworkScene art={spotlight.art} entryId={spotlight.id} cover={spotlight.cover}/></div>
+      <div className="spotlight-art"><ArtworkScene art={spotlight.art} entryId={spotlight.id} cover={spotlight.cover} eager/></div>
       <div className="spotlight-copy">
         <p className="eyebrow accent"><i/>Currently watching</p>
         <h2>{spotlight.title}</h2>
@@ -251,7 +252,7 @@ export function LibraryView({ type }: { type: MediaType }) {
       <p className="result-count mono">{filtered.length} {filtered.length === 1 ? "title" : "titles"}</p>
     </div>
     {type === "manga" ? <MangaGallery entries={filtered}/> : filtered.length ? <div data-reveal><MediaGrid entries={filtered}/></div> : <EmptyState title="No matching titles"><p>Try clearing your filters or add a title to your collection.</p><Button onClick={() => { setQuery(""); setStatus("all"); setFavorites(false); }}>Clear filters</Button></EmptyState>}
-    {manualOpen && <ManualAddDialog initialType={type} onOpenChange={setManualOpen} onAdded={title => setNotice(`${title} added to your collection`)}/>}
+    {manualOpen && <ManualAddDialog initialType={type} onOpenChange={setManualOpen} onAdded={(title, saved, error) => setNotice(saved ? `${title} added to your archive` : `${title} added in this tab only. ${error ?? "Save failed."}`)}/>}
   </>;
 }
 
@@ -260,7 +261,7 @@ export function DetailView({ id }: { id: string }) {
   const entry = entries.find(candidate => candidate.id === id);
   const [deleting, setDeleting] = useState(false);
   const [progressOpen, setProgressOpen] = useState(false);
-  if (!entry) return <EmptyState title="Title not found"><p>This title is no longer in your demo collection.</p><Link className="link-more" href="/dashboard">Return to dashboard <ArrowRight size={16}/></Link></EmptyState>;
+  if (!entry) return <EmptyState title="Title not found"><p>This title is not in your local archive.</p><Link className="link-more" href="/dashboard">Return to dashboard <ArrowRight size={16}/></Link></EmptyState>;
   const percent = entry.total ? Math.max(0, Math.min(1, entry.progress / entry.total)) : 0;
   const remaining = Math.max(0, entry.total - entry.progress);
   const typeLabel = entry.type[0].toUpperCase() + entry.type.slice(1);
@@ -268,7 +269,7 @@ export function DetailView({ id }: { id: string }) {
   return <>
     <Link className="back-link" href={`/${entry.type}`}><ArrowLeft size={16}/> Back to {entry.type} library</Link>
     <section className="detail-grid" data-reveal>
-      <div className="detail-poster"><ArtworkScene art={entry.art} entryId={entry.id} poster cover={entry.cover}/></div>
+      <div className="detail-poster"><ArtworkScene art={entry.art} entryId={entry.id} poster cover={entry.cover} eager/></div>
       <div className="detail-copy">
         <p className="eyebrow"><i/>{eyebrowMeta}</p>
         <h1>{entry.title}</h1>
@@ -291,7 +292,7 @@ export function DetailView({ id }: { id: string }) {
       <div className="block-head"><h2>Tracking details</h2><span className="mono">Local record</span></div>
       <EntryEditor key={`${entry.id}-${hydrated ? "ready" : "loading"}`} entry={entry} onDelete={() => setDeleting(true)}/>
     </section>
-    {deleting && <Dialog open onOpenChange={setDeleting} title="Delete this title?"><p className="sheet-copy">Remove {entry.title} from your local demo collection?</p><div className="actions"><Button onClick={() => setDeleting(false)}>Cancel</Button><Button variant="primary" onClick={() => { updateDemo(state => ({ ...state, entries: state.entries.filter(item => item.id !== id) })); setDeleting(false); }}>Delete title</Button></div></Dialog>}
+    {deleting && <Dialog open onOpenChange={setDeleting} title="Delete this title?"><p className="sheet-copy">Remove {entry.title} from your local archive? Local images are removed when no other title uses them.</p><div className="actions"><Button onClick={() => setDeleting(false)}>Cancel</Button><Button variant="primary" onClick={() => { updateDemo(state => ({ ...state, entries: state.entries.filter(item => item.id !== id) })); setDeleting(false); }}>Delete title</Button></div></Dialog>}
   </>;
 }
 
@@ -299,7 +300,7 @@ export function StatisticsView() {
   const { entries } = useDemoStore();
   const rated = entries.filter(entry => entry.score !== null);
   const average = rated.length ? (rated.reduce((sum, entry) => sum + (entry.score ?? 0), 0) / rated.length).toFixed(1) : "—";
-  const statusColors: Record<Status, string> = { planned: "#9d9086", in_progress: "#e56a45", completed: "#a9c096", on_hold: "#e5b77c", dropped: "#66564f" };
+  const statusColors: Record<Status, string> = { planned: "#8c8076", in_progress: "#d97752", completed: "#8d9d7a", on_hold: "#ddb380", dropped: "#625850" };
   const segments = statuses.map(value => ({ label: statusLabels[value], value: entries.filter(entry => entry.status === value).length, color: statusColors[value] }));
   const scoreCounts = Array.from({ length: 10 }, (_, i) => ({ score: i + 1, count: entries.filter(entry => entry.score === i + 1).length }));
   const maxScoreCount = Math.max(1, ...scoreCounts.map(item => item.count));
@@ -346,14 +347,131 @@ export function StatisticsView() {
   </>;
 }
 
+function formatDateTime(iso: string | null) {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString();
+}
+
+function storageStatusLabel(status: string) {
+  if (status === "saved") return "Saved on this device";
+  if (status === "memory-only") return "Memory only";
+  if (status === "corrupt") return "Saved data could not be read";
+  return "Save failed";
+}
+
 export function SettingsView() {
-  const { compact, reduceMotion } = useDemoStore();
+  const { compact, reduceMotion, storage, lastBackupAt, entries, activity } = useDemoStore();
   const [resetOpen, setResetOpen] = useState(false);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<{ kind: "info" | "error"; text: string } | null>(null);
+  const [busy, setBusy] = useState<"export" | "import" | null>(null);
+  const [pendingImport, setPendingImport] = useState<{ backup: BackupFile; titles: number; images: number; sizeMB: number } | null>(null);
+  const [importError, setImportError] = useState("");
+
+  const lastSaved = formatDateTime(storage.lastSavedAt);
+  const lastBackup = formatDateTime(lastBackupAt);
+
+  async function exportArchive() {
+    if (storage.status === "corrupt") return;
+    setBusy("export");
+    setMessage(null);
+    try {
+      const backup = await createBackup({ entries, activity, compact, reduceMotion });
+      const text = JSON.stringify(backup);
+      const blob = new Blob([text], { type: "application/json" });
+      const bytes = blob.size;
+      const sizeMB = bytes / (1024 * 1024);
+      const fileName = `panel-x-pixel-backup-${backup.exportedAt.slice(0, 10)}.json`;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      const saved = markBackup();
+      const base = `Backup downloaded (${entries.length} ${entries.length === 1 ? "title" : "titles"}, ${sizeMB.toFixed(1)} MB).`;
+      if (!saved.ok) {
+        setMessage({ kind: "error", text: `${base} The backup time could not be saved: ${saved.error ?? "Save failed."}` });
+      } else if (bytes > LARGE_EXPORT_BYTES) {
+        setMessage({ kind: "info", text: `${base} The file is large because it includes local images.` });
+      } else {
+        setMessage({ kind: "info", text: base });
+      }
+    } catch (error) {
+      setMessage({ kind: "error", text: error instanceof Error ? error.message : "Could not create the backup. Try again." });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function onImportFile(file: File | undefined) {
+    if (!file) return;
+    setMessage(null);
+    setImportError("");
+    if (file.size > MAX_IMPORT_FILE_BYTES) {
+      setMessage({ kind: "error", text: "This backup file is too large. The limit is 50 MB." });
+      return;
+    }
+    setBusy("import");
+    try {
+      let text: string;
+      try { text = await file.text(); } catch {
+        setMessage({ kind: "error", text: "Could not read the selected file." });
+        return;
+      }
+      let parsed: unknown;
+      try { parsed = JSON.parse(text); } catch {
+        setMessage({ kind: "error", text: "This file is not valid JSON." });
+        return;
+      }
+      const checked = validateBackup(parsed);
+      if (!checked.ok) {
+        setMessage({ kind: "error", text: checked.errors[0] });
+        return;
+      }
+      setPendingImport({
+        backup: checked.value,
+        titles: checked.value.archive.entries.length,
+        images: checked.value.assets.length,
+        sizeMB: file.size / (1024 * 1024),
+      });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function confirmImport() {
+    if (!pendingImport) return;
+    setBusy("import");
+    setImportError("");
+    const current = pendingImport;
+    const result = await restoreBackup(current.backup);
+    if (result.ok) {
+      setPendingImport(null);
+      setMessage({
+        kind: "info",
+        text: `Imported ${current.titles} ${current.titles === 1 ? "title" : "titles"} and ${result.imageCount} ${result.imageCount === 1 ? "image" : "images"}.`,
+      });
+    } else {
+      setImportError(result.error || "Import failed. Your current archive was not changed.");
+    }
+    setBusy(null);
+  }
+
+  function handleReset() {
+    const result = resetDemo();
+    setResetOpen(false);
+    if (result.ok) setMessage({ kind: "info", text: "Local archive reset." });
+    else setMessage({ kind: "error", text: `Reset in this tab only. ${result.error ?? "The archive could not be saved."}` });
+  }
+
   return <>
     <header className="page-head" data-reveal>
-      <div><p className="eyebrow"><i/>Settings — Local preview</p><h1 className="display">Tune the room</h1></div>
-      <div className="head-side"><p className="lede">Adjust how the archive feels and reset the demo when you are done</p></div>
+      <div><p className="eyebrow"><i/>Settings — Local archive</p><h1 className="display">Tune the room</h1></div>
+      <div className="head-side"><p className="lede">Adjust how the archive feels, manage local data, and keep backups</p></div>
     </header>
     <section className="panel" data-reveal>
       <h2>Display preferences</h2>
@@ -361,12 +479,39 @@ export function SettingsView() {
       <label className="setting-row"><span>Reduce motion<small>Turn off animated transitions.</small></span><input type="checkbox" className="toggle" checked={reduceMotion} onChange={event => updateDemo(state => ({ ...state, reduceMotion: event.target.checked }))}/></label>
     </section>
     <section className="panel" data-reveal>
-      <h2>Demo collection</h2>
-      <p>Changes are stored in this browser. Reset restores the original sample titles and preferences.</p>
-      <Button onClick={() => setResetOpen(true)} className="panel-button">Reset demo collection</Button>
-      {message && <p role="status" className="notice">{message}</p>}
+      <h2>Local Data</h2>
+      <p>Your archive stays in this browser on this device. It is not synced to an account or the cloud. If you clear browser data or move to another device, the archive can be lost. Export a backup to keep a copy.</p>
+      <div className="data-rows">
+        <div className="data-row">
+          <span>Storage status</span>
+          <strong>{storageStatusLabel(storage.status)}</strong>
+          <small>{storage.status === "saved" ? (lastSaved ? `Last saved ${lastSaved}.` : "Changes save automatically in this browser.") : storage.message}</small>
+        </div>
+        <div className="data-row">
+          <span>Last backup</span>
+          <strong>{lastBackupAt ? lastBackup : "No backup exported yet"}</strong>
+          <small>Backups include titles, the journal, preferences, and local images.</small>
+        </div>
+      </div>
+      <div className="data-actions">
+        <Button variant="primary" onClick={exportArchive} disabled={busy !== null || storage.status === "corrupt"}>{busy === "export" ? "Preparing backup…" : "Export backup"}</Button>
+        <label className={`button photo-upload file-button${busy !== null ? " is-busy" : ""}`}>Import backup<input type="file" accept=".json,application/json" disabled={busy !== null} onChange={event => { const file = event.target.files?.[0]; event.currentTarget.value = ""; void onImportFile(file); }}/></label>
+      </div>
+      <p className="field-hint">Export saves a JSON file on your device. Import checks the file first, shows a confirmation, then replaces the current archive. Files over 50 MB are rejected.</p>
+      {storage.status === "corrupt" && <p className="field-hint">Export is off while saved data cannot be read. Import a backup or reset the archive.</p>}
+      {message && <p className={`form-message is-${message.kind}`} role={message.kind === "error" ? "alert" : "status"}>{message.text}</p>}
     </section>
-    {resetOpen && <Dialog open onOpenChange={setResetOpen} title="Reset demo collection?"><p className="sheet-copy">Your local changes will be replaced with the original demo data.</p><div className="actions"><Button onClick={() => setResetOpen(false)}>Cancel</Button><Button variant="primary" onClick={() => { resetDemo(); setResetOpen(false); setMessage("Demo collection reset"); }}>Reset collection</Button></div></Dialog>}
+    <section className="panel" data-reveal>
+      <h2>Reset archive</h2>
+      <p>Reset restores the original sample titles and preferences, and removes titles you added.</p>
+      <Button onClick={() => setResetOpen(true)} className="panel-button">Reset local archive</Button>
+    </section>
+    {pendingImport && <Dialog open onOpenChange={open => { if (!open && busy !== "import") { setPendingImport(null); setImportError(""); } }} title="Replace the current archive?">
+      <p className="sheet-copy">This backup has {pendingImport.titles} {pendingImport.titles === 1 ? "title" : "titles"} and {pendingImport.images} {pendingImport.images === 1 ? "image" : "images"}. Import replaces your current archive ({entries.length} {entries.length === 1 ? "title" : "titles"}).{pendingImport.sizeMB > LARGE_IMPORT_BYTES / (1024 * 1024) ? ` This backup is large (${pendingImport.sizeMB.toFixed(1)} MB), so import may take a moment.` : ""}</p>
+      {importError && <p className="form-message is-error" role="alert">{importError}</p>}
+      <div className="actions"><Button onClick={() => { setPendingImport(null); setImportError(""); }} disabled={busy === "import"}>Cancel</Button><Button variant="primary" onClick={confirmImport} disabled={busy === "import"}>{busy === "import" ? "Importing…" : "Import and replace"}</Button></div>
+    </Dialog>}
+    {resetOpen && <Dialog open onOpenChange={setResetOpen} title="Reset local archive?"><p className="sheet-copy">Your local changes will be replaced with the original sample titles. Local images not used by the sample titles are removed.</p><div className="actions"><Button onClick={() => setResetOpen(false)}>Cancel</Button><Button variant="primary" onClick={handleReset}>Reset archive</Button></div></Dialog>}
   </>;
 }
 

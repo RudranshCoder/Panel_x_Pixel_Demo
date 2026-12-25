@@ -3,32 +3,14 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import { ArrowUpRight, Heart, Minus, Plus, Star } from "lucide-react";
 import type { Entry, Status } from "@/types/library";
-import { statusLabels, unit } from "@/types/library";
-import { newActivity, pushActivity, updateDemo, type DemoState } from "@/lib/demo-store";
+import { progressActionLabel, statusLabels, unit } from "@/types/library";
+import { changeEntry, useDemoStore } from "@/lib/demo-store";
+import { planTransition, statusForProgress } from "@/lib/status-rules";
 import { ArtworkScene } from "./artwork";
 import { Counter, ProgressDial, Rail, useStagger } from "./anime-motion";
 import { Button, Dialog } from "./ui";
 
-export function changeEntry(id: string, changes: Partial<Entry>) {
-  updateDemo(state => {
-    const previous = state.entries.find(entry => entry.id === id);
-    if (!previous) return state;
-    const next = { ...previous, ...changes };
-    let result: DemoState = { ...state, entries: state.entries.map(entry => entry.id === id ? next : entry) };
-    const undo = { progress: previous.progress, status: previous.status };
-    if (next.progress !== previous.progress) {
-      const delta = next.progress - previous.progress;
-      if (next.status === "completed" && previous.status !== "completed") {
-        result = pushActivity(result, newActivity(next, "completed", `Finished ${next.total} ${unit(next.type)}`, undo));
-      } else {
-        result = pushActivity(result, newActivity(next, "progress", `${delta > 0 ? "+" : ""}${delta} ${unit(next.type)} · now at ${next.progress} / ${next.total}`, undo));
-      }
-    } else if (next.status !== previous.status) {
-      result = pushActivity(result, newActivity(next, "status", `Status changed to ${statusLabels[next.status]}`, undo));
-    }
-    return result;
-  });
-}
+export { changeEntry };
 
 export function StatusBadge({ status }: { status: Status }) {
   return <span className={`status status-${status}`}><i/>{statusLabels[status]}</span>;
@@ -66,16 +48,33 @@ export function MediaGrid({ entries, className }: { entries: Entry[]; className?
 
 export function ProgressDialog({ entry, open, onOpenChange }: { entry: Entry; open: boolean; onOpenChange: (open: boolean) => void }) {
   const [value, setValue] = useState(entry.progress);
+  const [error, setError] = useState("");
+  const { storage } = useDemoStore();
   const clamped = Math.max(0, Math.min(entry.total, Math.trunc(Number.isFinite(value) ? value : entry.progress)));
   const percent = entry.total ? clamped / entry.total : 0;
+  const nextStatus = statusForProgress(entry, clamped, entry.total);
   return <Dialog open={open} onOpenChange={onOpenChange} title="Update progress">
     <p className="sheet-copy">{entry.title}</p>
-    <form onSubmit={event => { event.preventDefault(); changeEntry(entry.id, { progress: clamped, status: clamped === entry.total ? "completed" : "in_progress" }); onOpenChange(false); }}>
-      <label className="field-label" htmlFor="progress">{unit(entry.type)} watched or read</label>
-      <div className="stepper"><Button type="button" aria-label="Decrease progress" onClick={() => setValue(v => Math.max(0, (Number.isFinite(v) ? v : 0) - 1))}><Minus size={16}/></Button>
-        <input id="progress" type="number" min={0} max={entry.total} required autoFocus value={value} onChange={event => setValue(Number(event.target.value))}/>
-        <Button type="button" aria-label="Increase progress" onClick={() => setValue(v => Math.min(entry.total, (Number.isFinite(v) ? v : 0) + 1))}><Plus size={16}/></Button></div>
+    <form onSubmit={event => {
+      event.preventDefault();
+      setError("");
+      const plan = planTransition(entry, { status: nextStatus, progress: clamped, total: entry.total });
+      if (!plan.ok) { setError(plan.error); return; }
+      const result = changeEntry(entry.id, { progress: plan.progress, status: plan.status });
+      if (!result.ok) { setError(result.error); return; }
+      if (!result.save.ok) {
+        onOpenChange(false);
+        return;
+      }
+      onOpenChange(false);
+    }}>
+      <label className="field-label" htmlFor="progress">{progressActionLabel(entry.type)}</label>
+      <div className="stepper"><Button type="button" aria-label="Decrease progress" onClick={() => { setValue(v => Math.max(0, (Number.isFinite(v) ? v : 0) - 1)); setError(""); }}><Minus size={16}/></Button>
+        <input id="progress" type="number" min={0} max={entry.total} step={1} required autoFocus value={value} onChange={event => { setValue(Number(event.target.value)); setError(""); }}/>
+        <Button type="button" aria-label="Increase progress" onClick={() => { setValue(v => Math.min(entry.total, (Number.isFinite(v) ? v : 0) + 1)); setError(""); }}><Plus size={16}/></Button></div>
       <div className="sheet-progress"><Rail value={percent}/><p><strong><Counter value={clamped}/></strong> of {entry.total} {unit(entry.type)}</p></div>
+      {error && <p className="form-message is-error" role="alert">{error}</p>}
+      {storage.status !== "saved" && storage.status !== "corrupt" && !error && <p className="form-message is-error" role="status">{storage.message}</p>}
       <Button variant="primary" type="submit" className="sheet-submit">Save progress</Button>
     </form>
   </Dialog>;

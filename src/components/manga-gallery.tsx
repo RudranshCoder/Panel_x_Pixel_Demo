@@ -4,7 +4,7 @@ import Image from "next/image";
 import { useState } from "react";
 import { ArrowUpRight, BookOpen, Heart } from "lucide-react";
 import type { Entry } from "@/types/library";
-import { ArtworkScene } from "./artwork";
+import { ArtworkScene, useArtworkUrl } from "./artwork";
 import { BookShelf } from "./book-shelf";
 import { changeEntry, EmptyState, ProgressDialog, StatusBadge } from "./media";
 import { Counter, ProgressDial, Rail, WordSwap } from "./anime-motion";
@@ -18,15 +18,16 @@ export function MangaGallery({ entries }: { entries: Entry[] }) {
   const [failedPanel, setFailedPanel] = useState<string | null>(null);
   const { reduceMotion } = useDemoStore();
   const current = entries.find(entry => entry.id === selected) ?? entries[0];
+  const panelUrl = useArtworkUrl(current?.panel);
   if (!current) return <EmptyState title="No manga found"><p>Adjust your filters, or use Add title to add one to your collection.</p></EmptyState>;
   const percent = current.total ? Math.max(0, Math.min(1, current.progress / current.total)) : 0;
-  const panelSrc = current.panel?.trim() ?? "";
+  const panelSrc = panelUrl.src ?? "";
   const hasPanel = Boolean(panelSrc && failedPanel !== panelSrc);
   const activeIndex = Math.max(0, entries.findIndex(entry => entry.id === current.id));
   const backdrop = <div className={`print-bg${hasPanel ? " has-panel" : ""}`} aria-hidden="true">
     {hasPanel
-      ? <div className="print-panel"><Image className="artwork-scene print-art" src={panelSrc} alt="" fill sizes="(max-width: 760px) 100vw, 1000px" unoptimized onError={() => setFailedPanel(panelSrc)}/></div>
-      : collagePanels.map(panel => <div key={panel} className={`print-panel print-panel-${panel}`}><ArtworkScene art={current.art} entryId={current.id} poster cover={current.cover}/></div>)}
+      ? <div className="print-panel"><Image className="artwork-scene print-art" src={panelSrc} alt="" fill sizes="(max-width: 760px) 100vw, 1000px" unoptimized loading="eager" onError={() => setFailedPanel(panelSrc)}/></div>
+      : collagePanels.map(panel => <div key={panel} className={`print-panel print-panel-${panel}`}><ArtworkScene art={current.art} entryId={current.id} poster cover={current.cover} eager/></div>)}
   </div>;
   return <section className={`print-room${reduceMotion ? " reduce-motion" : ""}`} data-reveal aria-label="Manga collection gallery">
     <div className="print-head"><span><BookOpen size={16}/> Manga collection</span><span>{entries.length} titles</span></div>
