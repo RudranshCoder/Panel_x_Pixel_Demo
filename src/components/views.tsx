@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Heart, Plus, RotateCcw, Search, SlidersHorizontal, Star } from "lucide-react";
-import { markBackup, resetDemo, restoreBackup, undoActivity, updateDemo, useDemoStore } from "@/lib/demo-store";
+import { getBackupReminder, markBackup, resetDemo, restoreBackup, undoActivity, updateDemo, useDemoStore } from "@/lib/demo-store";
 import { LARGE_EXPORT_BYTES, LARGE_IMPORT_BYTES, MAX_IMPORT_FILE_BYTES, createBackup, validateBackup, type BackupFile } from "@/lib/backup";
 import type { ActivityItem, Entry, MediaType, Status } from "@/types/library";
 import { statusLabels, unit } from "@/types/library";
@@ -361,8 +361,28 @@ function storageStatusLabel(status: string) {
   return "Save failed";
 }
 
+function persistenceLabel(status: string) {
+  if (status === "granted") return "On";
+  if (status === "denied") return "Not granted";
+  if (status === "unsupported") return "Not supported";
+  return "Checking…";
+}
+
+function persistenceHint(status: string) {
+  if (status === "granted") return "The browser keeps this archive on this device unless you clear site data.";
+  if (status === "denied") return "The browser may remove this archive if space runs low. Export a backup to keep a safe copy.";
+  if (status === "unsupported") return "This browser cannot pin the archive on this device. Export a backup to keep a safe copy.";
+  return "Asking the browser to keep this archive on this device.";
+}
+
+function reminderHint(reminder: string) {
+  if (reminder === "no-backup") return "No backup exported yet. Export one to keep a copy of your archive.";
+  if (reminder === "changed") return "Changed since the last backup. Export a new backup to include recent changes.";
+  return "Backups include titles, the journal, preferences, and local images.";
+}
+
 export function SettingsView() {
-  const { compact, reduceMotion, storage, lastBackupAt, entries, activity } = useDemoStore();
+  const { compact, reduceMotion, storage, lastBackupAt, changedSinceBackup, persistentStorage, entries, activity } = useDemoStore();
   const [resetOpen, setResetOpen] = useState(false);
   const [message, setMessage] = useState<{ kind: "info" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState<"export" | "import" | null>(null);
@@ -371,6 +391,7 @@ export function SettingsView() {
 
   const lastSaved = formatDateTime(storage.lastSavedAt);
   const lastBackup = formatDateTime(lastBackupAt);
+  const backupReminder = getBackupReminder({ entries, activity, lastBackupAt, changedSinceBackup });
 
   async function exportArchive() {
     if (storage.status === "corrupt") return;
@@ -488,9 +509,14 @@ export function SettingsView() {
           <small>{storage.status === "saved" ? (lastSaved ? `Last saved ${lastSaved}.` : "Changes save automatically in this browser.") : storage.message}</small>
         </div>
         <div className="data-row">
+          <span>Persistent storage</span>
+          <strong>{persistenceLabel(persistentStorage)}</strong>
+          <small>{persistenceHint(persistentStorage)}</small>
+        </div>
+        <div className="data-row">
           <span>Last backup</span>
           <strong>{lastBackupAt ? lastBackup : "No backup exported yet"}</strong>
-          <small>Backups include titles, the journal, preferences, and local images.</small>
+          <small>{reminderHint(backupReminder)}</small>
         </div>
       </div>
       <div className="data-actions">

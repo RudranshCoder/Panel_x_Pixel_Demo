@@ -1,9 +1,9 @@
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entry } from "@/types/library";
 import {
-  changeEntry, getStoreState, initStore, resetDemo, resetStoreForTests, restoreBackup, updateDemo,
+  changeEntry, getBackupReminder, getStoreState, initStore, markBackup, resetDemo, resetStoreForTests, restoreBackup, syncFromOtherTab, updateDemo,
 } from "@/lib/demo-store";
 import { ARCHIVE_KEY, LEGACY_ARCHIVE_KEY } from "@/lib/storage";
 import { getImage, putImageBlob, resetImageStoreForTests } from "@/lib/image-store";
@@ -22,6 +22,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetStoreForTests();
+  vi.unstubAllGlobals();
 });
 
 async function waitFor(check: () => Promise<boolean> | boolean, timeout = 1000): Promise<void> {
@@ -275,3 +276,99 @@ describe("backup import through the store", () => {
     expect(getStoreState().storage.status).toBe("saved");
   });
 });
+
+describe("archive protection", () => {
+  it("asks the browser for persistent storage and records the status", async () => {
+    vi.stubGlobal("navigator", { storage: { persist: async () => true } });
+    await initStore();
+    expect(getStoreState().persistentStorage).toBe("granted");
+
+    resetStoreForTests();
+    vi.stubGlobal("navigator", { storage: { persist: async () => false } });
+    await initStore();
+    expect(getStoreState().persistentStorage).toBe("denied");
+  });
+
+  it("reminds about backups until an export covers new changes", async () => {
+    await initStore();
+    expect(getBackupReminder(getStoreState())).toBe("no-backup");
+    expect(markBackup().ok).toBe(true);
+    expect(getBackupReminder(getStoreState())).toBe("none");
+    updateDemo(state => ({ ...state, compact: !state.compact }));
+    expect(getBackupReminder(getStoreState())).toBe("none");
+    updateDemo(state => ({ ...state, entries: [addedEntry(), ...state.entries] }));
+    expect(getBackupReminder(getStoreState())).toBe("changed");
+    expect(JSON.parse(storage.getItem(ARCHIVE_KEY)!).changedSinceBackup).toBe(true);
+    expect(markBackup().ok).toBe(true);
+    expect(getBackupReminder(getStoreState())).toBe("none");
+    changeEntry("new-one", { progress: 4 });
+    expect(getBackupReminder(getStoreState())).toBe("changed");
+  });
+
+  it("keeps the change flag after a reload", async () => {
+    await initStore();
+    markBackup();
+    changeEntry("frieren", { progress: 13 });
+    resetStoreForTests();
+    await initStore();
+    expect(getStoreState().lastBackupAt).not.toBeNull();
+    expect(getBackupReminder(getStoreState())).toBe("changed");
+  });
+
+  it("applies changes from another tab and keeps them on the next save", async () => {
+    await initStore();
+    updateDemo(state => ({ ...state, entries: [addedEntry({ id: "tab-a", title: "Tab A" }), ...state.entries] }));
+    const other = JSON.parse(storage.getItem(ARCHIVE_KEY)!);
+    other.entries = [baseEntry({ id: "tab-b", title: "Tab B" }), ...other.entries].map((entry: Entry) => entry.id === "tab-a" ? { ...entry, progress: 7 } : entry);
+    const fromOther = JSON.stringify(other);
+    storage.setItem(ARCHIVE_KEY, fromOther);
+
+    expect(syncFromOtherTab(ARCHIVE_KEY, fromOther)).toBe(true);
+    expect(getStoreState().entries.find(entry => entry.id === "tab-b")?.title).toBe("Tab B");
+    expect(getStoreState().entries.find(entry => entry.id === "tab-a")?.progress).toBe(7);
+    expect(syncFromOtherTab(ARCHIVE_KEY, fromOther)).toBe(false);
+    expect(syncFromOtherTab("other-key", fromOther)).toBe(false);
+
+    const changed = changeEntry("tab-b", { progress: 4 });
+    expect(changed.ok).toBe(true);
+    const saved = JSON.parse(storage.getItem(ARCHIVE_KEY)!);
+    expect(saved.entries.some((entry: Entry) => entry.id === "tab-a" && entry.progress === 7)).toBe(true);
+    expect(saved.entries.some((entry: Entry) => entry.id === "tab-b" && entry.progress === 4)).toBe(true);
+  });
+
+  it("picks up a newer saved copy before a save even without a storage event", async () => {
+    await initStore();
+    updateDemo(state => ({ ...state, entries: [addedEntry({ id: "tab-a", title: "Tab A" }), ...state.entries] }));
+    const other = JSON.parse(storage.getItem(ARCHIVE_KEY)!);
+    other.entries = [baseEntry({ id: "tab-b", title: "Tab B" }), ...other.entries];
+    storage.setItem(ARCHIVE_KEY, JSON.stringify(other));
+
+    const result = changeEntry("frieren", { progress: 13 });
+    expect(result.ok).toBe(true);
+    const saved = JSON.parse(storage.getItem(ARCHIVE_KEY)!);
+    expect(saved.entries.some((entry: Entry) => entry.id === "tab-b")).toBe(true);
+    expect(saved.entries.find((entry: Entry) => entry.id === "frieren").progress).toBe(13);
+  });
+
+  it("listens for storage events from the window", async () => {
+    const handlers: Array<(event: { key: string | null; newValue: string | null }) => void> = [];
+    Object.assign(globalThis, {
+      window: {
+        localStorage: storage,
+        addEventListener: (type: string, handler: (event: { key: string | null; newValue: string | null }) => void) => {
+          if (type === "storage") handlers.push(handler);
+        },
+      },
+    });
+    await initStore();
+    expect(handlers).toHaveLength(1);
+    updateDemo(state => ({ ...state, entries: [addedEntry({ id: "tab-a", title: "Tab A" }), ...state.entries] }));
+    const other = JSON.parse(storage.getItem(ARCHIVE_KEY)!);
+    other.entries = [baseEntry({ id: "tab-b", title: "Tab B" }), ...other.entries];
+    const fromOther = JSON.stringify(other);
+    storage.setItem(ARCHIVE_KEY, fromOther);
+    handlers[0]({ key: ARCHIVE_KEY, newValue: fromOther });
+    expect(getStoreState().entries.some(entry => entry.id === "tab-b")).toBe(true);
+  });
+});
+

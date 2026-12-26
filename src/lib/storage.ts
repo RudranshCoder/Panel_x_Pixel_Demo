@@ -12,6 +12,7 @@ export type ArchiveData = {
   activity: ActivityItem[];
   preferences: Preferences;
   lastBackupAt: string | null;
+  changedSinceBackup?: boolean;
 };
 
 export type StoredArchive = ArchiveData & { version: typeof ARCHIVE_VERSION };
@@ -38,6 +39,31 @@ export type SaveOutcome =
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+export type PersistentStorageStatus = "granted" | "denied" | "unsupported";
+export type StorageManagerLike = {
+  persist?: () => Promise<boolean>;
+  persisted?: () => Promise<boolean>;
+};
+
+/** Asks the browser to keep this site's data unless the user clears it. */
+export async function requestPersistentStorage(manager?: StorageManagerLike | null): Promise<PersistentStorageStatus> {
+  let store = manager;
+  if (store === undefined) {
+    try {
+      store = typeof navigator !== "undefined" && navigator.storage ? navigator.storage : null;
+    } catch {
+      store = null;
+    }
+  }
+  if (!store || typeof store.persist !== "function") return "unsupported";
+  try {
+    if (typeof store.persisted === "function" && await store.persisted()) return "granted";
+    return (await store.persist()) ? "granted" : "denied";
+  } catch {
+    return "unsupported";
+  }
 }
 
 export function getBrowserStorage(): StorageLike | null {
@@ -89,6 +115,7 @@ export function migrateLegacyArchive(raw: unknown, options: MigrationOptions): A
       reduceMotion: typeof raw.reduceMotion === "boolean" ? raw.reduceMotion : false,
     },
     lastBackupAt: null,
+    changedSinceBackup: false,
   };
 }
 
@@ -130,6 +157,7 @@ export function parseArchiveV3(rawText: string, fallbackYear = 2025): LoadOutcom
       activity,
       preferences: { compact: parsed.preferences.compact, reduceMotion: parsed.preferences.reduceMotion },
       lastBackupAt: typeof parsed.lastBackupAt === "string" ? parsed.lastBackupAt : null,
+      changedSinceBackup: parsed.changedSinceBackup === true,
     },
   };
 }
@@ -157,11 +185,15 @@ export function loadArchive(storage: StorageLike | null, options: MigrationOptio
   return { status: "empty" };
 }
 
+export function serializeArchive(data: ArchiveData): string {
+  const stored: StoredArchive = { version: ARCHIVE_VERSION, ...data };
+  return JSON.stringify(stored);
+}
+
 export function saveArchive(storage: StorageLike | null, data: ArchiveData): SaveOutcome {
   if (!storage) return { ok: false, status: "save-failed", error: "Browser storage is not available. Changes stay in this tab only." };
-  const stored: StoredArchive = { version: ARCHIVE_VERSION, ...data };
   try {
-    storage.setItem(ARCHIVE_KEY, JSON.stringify(stored));
+    storage.setItem(ARCHIVE_KEY, serializeArchive(data));
     return { ok: true, status: "saved", savedAt: new Date().toISOString() };
   } catch (error) {
     const name = isRecord(error) && typeof error.name === "string" ? error.name : "";

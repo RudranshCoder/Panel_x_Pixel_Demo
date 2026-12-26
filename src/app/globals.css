@@ -1747,6 +1747,9 @@ select option { background: #151312; color: var(--paper); }
 .not-found .button { margin-top: 10px; }
 .save-banner { margin: 12px clamp(16px, 4vw, 54px) 0; padding: 10px 14px; border: 1px solid var(--hair-2); border-radius: 4px; background: #211c19; color: var(--ember-soft); font-family: var(--mono); font-size: 11px; line-height: 1.55; }
 .save-banner.is-memory-only { border-color: var(--hair-2); color: var(--amber); }
+.backup-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 12px clamp(16px, 4vw, 54px) 0; padding: 10px 14px; border: 1px solid #6a5848; border-radius: 4px; background: #211c19; color: var(--amber); font-family: var(--mono); font-size: 11px; line-height: 1.55; }
+.backup-banner-link { display: inline-flex; align-items: center; gap: 6px; color: var(--paper); font-family: var(--sans); font-size: 12px; white-space: nowrap; }
+.backup-banner-link:hover { color: var(--ember-soft); }
 .form-message { margin: 12px 0 0; padding: 9px 11px; border-left: 2px solid var(--sage); border-radius: 0 3px 3px 0; background: rgba(141, 157, 122, .08); color: var(--paper); font-size: 12px; line-height: 1.55; }
 .form-message.is-error { border-left-color: var(--ember); background: rgba(217, 119, 82, .12); color: #f0b8a2; }
 .form-message.full { grid-column: 1 / -1; margin-top: 0; }
@@ -1762,6 +1765,7 @@ select option { background: #151312; color: var(--paper); }
 .page-settings .data-row { border-bottom-color: var(--home-hair); }
 @media (max-width: 760px) {
   .save-banner { margin: 10px 16px 0; }
+  .backup-banner { margin: 10px 16px 0; }
   .data-actions .button, .data-actions .file-button { flex: 1 1 160px; min-height: 44px; }
 }
 

@@ -24,6 +24,9 @@ A personal, local-first archive for anime, manga, manhwa, and manhua. Track prog
 - Uploaded cover and panel images are saved in IndexedDB under the `panel-pixel-assets` database. Images larger than 2000 px on the long edge are scaled down to 2000 px before saving, which keeps backups smaller.
 - Older data at `panel-pixel-demo-v2` is converted on first load. The old saved copy is kept.
 - Clearing browser data, using a different browser, or moving to another device can lose the archive. Export a backup to keep a copy.
+- The app asks the browser for persistent storage and shows its status in **Settings → Local Data**.
+- A reminder banner appears when no backup exists or when the archive changed since the last backup.
+- Changes saved in another open tab are loaded into this tab, and each save starts from the newest saved copy so tabs do not overwrite each other.
 
 ### Backup and restore
 

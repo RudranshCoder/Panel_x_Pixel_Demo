@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ARCHIVE_KEY, LEGACY_ARCHIVE_KEY, loadArchive, migrateLegacyArchive, parseArchiveV3, saveArchive, storageStatusMessage } from "@/lib/storage";
+import { ARCHIVE_KEY, LEGACY_ARCHIVE_KEY, loadArchive, migrateLegacyArchive, parseArchiveV3, requestPersistentStorage, saveArchive, storageStatusMessage } from "@/lib/storage";
 import { MemoryStorage, baseEntry } from "@/lib/test-helpers";
 
 function options() {
@@ -129,6 +129,31 @@ describe("archive storage", () => {
     const loaded = loadArchive(throwing, options());
     expect(loaded.status).toBe("error");
     if (loaded.status === "error") expect(loaded.error).toContain("blocked access");
+  });
+
+  it("asks the browser for persistent storage and reports the result", async () => {
+    expect(await requestPersistentStorage({ persist: async () => true })).toBe("granted");
+    let asked = false;
+    expect(await requestPersistentStorage({ persisted: async () => true, persist: async () => { asked = true; return false; } })).toBe("granted");
+    expect(asked).toBe(false);
+    expect(await requestPersistentStorage({ persist: async () => false })).toBe("denied");
+    expect(await requestPersistentStorage({ persist: async () => { throw new Error("blocked"); } })).toBe("unsupported");
+    expect(await requestPersistentStorage(null)).toBe("unsupported");
+    expect(await requestPersistentStorage({})).toBe("unsupported");
+  });
+
+  it("saves and loads the backup-changed flag", () => {
+    const storage = new MemoryStorage();
+    const data = {
+      entries: [], activity: [], preferences: { compact: false, reduceMotion: false },
+      lastBackupAt: "2026-12-20T10:00:00.000Z", changedSinceBackup: true,
+    };
+    expect(saveArchive(storage, data).ok).toBe(true);
+    const loaded = loadArchive(storage, options());
+    expect(loaded.status).toBe("ok");
+    if (loaded.status === "ok") expect(loaded.data.changedSinceBackup).toBe(true);
+    const old = parseArchiveV3(JSON.stringify({ version: 3, entries: [], preferences: { compact: false, reduceMotion: false } }));
+    if (old.status === "ok") expect(old.data.changedSinceBackup).toBe(false);
   });
 
   it("parses v3 directly and describes each storage state", () => {
