@@ -13,7 +13,7 @@ import { isHttpUrl, validateEntryInput } from "@/lib/validation";
 import { isValidReferencePayload, type Reference } from "@/lib/metadata";
 
 type Notice = { kind: "info" | "error"; text: string };
-type LookupPayload = { ok?: boolean; source?: string; reference?: unknown; error?: string };
+type LookupPayload = { ok?: boolean; source?: string; reason?: string; reference?: unknown; error?: string };
 
 function defaultFormat(type: MediaType) {
   return type === "anime" ? "TV series" : type === "manhwa" ? "Webtoon" : type === "manhua" ? "Full-color comic" : "Manga";
@@ -81,9 +81,12 @@ export function ManualAddDialog({ onOpenChange, onAdded, initialType = "anime" }
       if (ref.synopsis) setSynopsis(ref.synopsis);
       if (typeof ref.year === "number" && Number.isInteger(ref.year) && ref.year >= 1900 && ref.year <= 2200) setYear(String(ref.year));
       const hint = " Check the fields and edit them before you add the title.";
+      const fallback = payload.reason === "timeout"
+        ? "AniList timed out."
+        : payload.reason === "rate_limited" ? "AniList is busy right now." : "AniList did not respond.";
       setNotice({
         kind: "info",
-        text: payload.source === "anilist" ? `Filled from AniList.${hint}` : `AniList did not respond. Filled from the local catalog.${hint}`,
+        text: payload.source === "anilist" ? `Filled from AniList.${hint}` : `${fallback} Filled from the local catalog.${hint}`,
       });
     } catch {
       setNotice({ kind: "error", text: "Could not reach the lookup service. Try again, or fill the fields by hand." });

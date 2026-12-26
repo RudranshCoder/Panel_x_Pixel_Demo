@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entry } from "@/types/library";
-import { fetchAniListReference, isValidReferencePayload, localReference, mapAniListMedia, parseLookupRequest } from "@/lib/metadata";
+import { clearAniListCache, fetchAniListReference, isValidReferencePayload, localReference, mapAniListMedia, parseLookupRequest } from "@/lib/metadata";
 import { baseEntry } from "@/lib/test-helpers";
 
 function catalog(overrides: Partial<Entry> = {}): Entry[] {
@@ -96,6 +96,10 @@ describe("lookup request validation", () => {
 });
 
 describe("AniList mapping", () => {
+  beforeEach(() => {
+    clearAniListCache();
+  });
+
   const media = {
     title: { english: "Solo Leveling", romaji: "Ore dake Level Up na Ken" },
     format: "TV",
@@ -107,7 +111,7 @@ describe("AniList mapping", () => {
     genres: ["Action", "Sci-Fi"],
     description: "<p>A hunter gets a system.</p>",
     startDate: { year: 2024 },
-    coverImage: { large: "https://example.com/cover.jpg" },
+    coverImage: { extraLarge: "https://example.com/cover-xl.jpg", large: "https://example.com/cover.jpg" },
   };
 
   it("maps anime counts to episodes and seasons", () => {
@@ -121,6 +125,12 @@ describe("AniList mapping", () => {
     expect(ref.genres).toEqual(["Action", "Science fiction"]);
     expect(ref.synopsis).toBe("A hunter gets a system.");
     expect(ref.title).toBe("Solo Leveling");
+  });
+
+  it("uses the sharpest cover and falls back to the large cover", () => {
+    expect(mapAniListMedia(media, "anime", "Solo Leveling").cover).toBe("https://example.com/cover-xl.jpg");
+    expect(mapAniListMedia({ ...media, coverImage: { large: "https://example.com/cover.jpg" } }, "anime", "Solo Leveling").cover).toBe("https://example.com/cover.jpg");
+    expect(mapAniListMedia({ ...media, coverImage: null }, "anime", "Solo Leveling").cover).toBeUndefined();
   });
 
   it("maps manga counts to chapters and volumes without mixing them", () => {
@@ -146,20 +156,126 @@ describe("AniList mapping", () => {
     expect(isValidReferencePayload({ cover: 12 })).toBe(false);
   });
 
-  it("returns null when AniList is unavailable or has no match", async () => {
-    const good = vi.fn(async () => new Response(JSON.stringify({ data: { Media: media } }), { status: 200 }));
-    const ref = await fetchAniListReference("Solo Leveling", "anime", good as unknown as typeof fetch);
-    expect(ref?.total).toBe(12);
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+  const retryOptions = { timeoutMs: 20, maxAttempts: 2, retryDelayMs: 0, sleep: async () => {} };
+
+  it("maps a successful AniList response and sends the expected query", async () => {
+    const good = vi.fn(async () => json({ data: { Media: media } }));
+    const result = await fetchAniListReference("Solo Leveling", "anime", { fetchImpl: good as unknown as typeof fetch });
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") throw new Error("expected ok result");
+    expect(result.reference.total).toBe(12);
+    expect(result.cached).toBe(false);
     const call = good.mock.calls[0] as unknown as [string, RequestInit];
     const body = JSON.parse(String(call[1].body));
     expect(body.variables).toEqual({ search: "Solo Leveling", type: "ANIME" });
     expect(body.query).toContain("countryOfOrigin");
+    expect(body.query).toContain("coverImage { extraLarge large }");
+    expect(call[1].cache).toBe("no-store");
+  });
 
-    const empty = vi.fn(async () => new Response(JSON.stringify({ data: { Media: null } }), { status: 200 }));
-    expect(await fetchAniListReference("Nothing", "manga", empty as unknown as typeof fetch)).toBeNull();
+  it("returns clear errors for no match, rate limits, server failures, and offline requests", async () => {
+    const empty = vi.fn(async () => json({ data: { Media: null } }));
+    expect(await fetchAniListReference("Nothing", "manga", { fetchImpl: empty as unknown as typeof fetch, ...retryOptions })).toEqual({ status: "not_found" });
+    expect(empty).toHaveBeenCalledTimes(1);
+
+    const notFound = vi.fn(async () => new Response("not found", { status: 404 }));
+    expect(await fetchAniListReference("Nothing", "manga", { fetchImpl: notFound as unknown as typeof fetch, ...retryOptions })).toEqual({ status: "not_found" });
+    expect(notFound).toHaveBeenCalledTimes(1);
+
+    const limited = vi.fn(async () => new Response("rate limited", { status: 429 }));
+    const limitedResult = await fetchAniListReference("Nothing", "manhwa", { fetchImpl: limited as unknown as typeof fetch, ...retryOptions });
+    expect(limitedResult.status).toBe("error");
+    if (limitedResult.status === "error") {
+      expect(limitedResult.reason).toBe("rate_limited");
+      expect(limitedResult.message).toContain("too many requests");
+    }
+    expect(limited).toHaveBeenCalledTimes(1);
+
     const failed = vi.fn(async () => new Response("error", { status: 500 }));
-    expect(await fetchAniListReference("Nothing", "manga", failed as unknown as typeof fetch)).toBeNull();
+    const failedResult = await fetchAniListReference("Nothing", "manhwa", { fetchImpl: failed as unknown as typeof fetch, ...retryOptions });
+    expect(failedResult.status).toBe("error");
+    if (failedResult.status === "error") {
+      expect(failedResult.reason).toBe("unavailable");
+      expect(failedResult.message).toContain("unavailable");
+    }
+    expect(failed).toHaveBeenCalledTimes(2);
+
     const offline = vi.fn(async () => { throw new Error("offline"); });
-    expect(await fetchAniListReference("Nothing", "manhwa", offline as unknown as typeof fetch)).toBeNull();
+    const offlineResult = await fetchAniListReference("Nothing", "anime", { fetchImpl: offline as unknown as typeof fetch, ...retryOptions });
+    expect(offlineResult.status).toBe("error");
+    if (offlineResult.status === "error") expect(offlineResult.reason).toBe("unavailable");
+    expect(offline).toHaveBeenCalledTimes(2);
+  });
+
+  it("times out a slow response, retries, and recovers when the next attempt succeeds", async () => {
+    let aborted = false;
+    const fetchMock = vi.fn()
+      .mockImplementationOnce((_url: string, init: RequestInit) => {
+        init.signal?.addEventListener("abort", () => { aborted = true; });
+        return new Promise<Response>(() => {});
+      })
+      .mockResolvedValueOnce(json({ data: { Media: media } }));
+    const started = Date.now();
+    const result = await fetchAniListReference("Slow Recovery", "anime", { fetchImpl: fetchMock as unknown as typeof fetch, timeoutMs: 20, maxAttempts: 2, retryDelayMs: 0, sleep: async () => {} });
+    expect(result.status).toBe("ok");
+    if (result.status === "ok") expect(result.reference.total).toBe(12);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(aborted).toBe(true);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it("returns a timeout error when every attempt is slow", async () => {
+    const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
+    const result = await fetchAniListReference("Always Slow", "manga", { fetchImpl: fetchMock as unknown as typeof fetch, ...retryOptions });
+    expect(result.status).toBe("error");
+    if (result.status === "error") {
+      expect(result.reason).toBe("timeout");
+      expect(result.message).toContain("did not respond in time");
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries a failed server response and returns the next good result", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response("error", { status: 503 }))
+      .mockResolvedValueOnce(json({ data: { Media: media } }));
+    const result = await fetchAniListReference("Retry Works", "manhwa", { fetchImpl: fetchMock as unknown as typeof fetch, retryDelayMs: 0 });
+    expect(result.status).toBe("ok");
+    if (result.status === "ok") expect(result.reference.total).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("returns a clear error for a malformed response", async () => {
+    const fetchMock = vi.fn(async () => new Response("not json", { status: 200 }));
+    const result = await fetchAniListReference("Broken JSON", "anime", { fetchImpl: fetchMock as unknown as typeof fetch, ...retryOptions });
+    expect(result.status).toBe("error");
+    if (result.status === "error") expect(result.reason).toBe("unavailable");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("caches successful lookups briefly and keeps media types separate", async () => {
+    const fetchMock = vi.fn(async () => json({ data: { Media: media } }));
+    const options = { fetchImpl: fetchMock as unknown as typeof fetch };
+    const first = await fetchAniListReference("Solo Leveling", "anime", options);
+    const second = await fetchAniListReference("  solo   LEVELING ", "anime", options);
+    expect(first).toMatchObject({ status: "ok", cached: false });
+    expect(second).toMatchObject({ status: "ok", cached: true });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const otherType = await fetchAniListReference("Solo Leveling", "manhwa", options);
+    expect(otherType).toMatchObject({ status: "ok", cached: false });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not cache failed lookups", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response("error", { status: 500 }))
+      .mockResolvedValueOnce(json({ data: { Media: media } }));
+    const options = { fetchImpl: fetchMock as unknown as typeof fetch, maxAttempts: 1, retryDelayMs: 0, timeoutMs: 20, sleep: async () => {} };
+    const first = await fetchAniListReference("Not Cached", "anime", options);
+    expect(first.status).toBe("error");
+    const second = await fetchAniListReference("Not Cached", "anime", options);
+    expect(second).toMatchObject({ status: "ok", cached: false });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

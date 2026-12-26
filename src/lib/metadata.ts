@@ -126,7 +126,9 @@ export function mapAniListMedia(media: Record<string, unknown>, type: MediaType,
     ? Array.from(new Set((media.genres as unknown[]).filter((item): item is string => typeof item === "string").map(normalizeGenre)))
     : undefined;
   const startDate = media.startDate as { year?: number | null } | undefined;
-  const coverImage = media.coverImage as { large?: string | null } | undefined;
+  const coverImage = media.coverImage as { extraLarge?: string | null; large?: string | null } | undefined;
+  const cover = typeof coverImage?.extraLarge === "string" && coverImage.extraLarge ? coverImage.extraLarge
+    : typeof coverImage?.large === "string" && coverImage.large ? coverImage.large : null;
   const year = positiveInteger(startDate?.year);
   const country = typeof media.countryOfOrigin === "string" && media.countryOfOrigin.trim() ? media.countryOfOrigin.trim() : undefined;
   const title = (mediaTitles?.english || mediaTitles?.romaji || fallbackTitle || "").trim();
@@ -140,7 +142,7 @@ export function mapAniListMedia(media: Record<string, unknown>, type: MediaType,
     ...(volumes !== undefined ? { volumes } : {}),
     ...(typeof media.status === "string" && statusMap[media.status] ? { status: statusMap[media.status] } : {}),
     ...(genres?.length ? { genres } : {}),
-    ...(coverImage?.large && typeof coverImage.large === "string" ? { cover: coverImage.large } : {}),
+    ...(cover ? { cover } : {}),
     ...(cleanSynopsis(media.description) ? { synopsis: cleanSynopsis(media.description) } : {}),
     ...(year !== undefined ? { year } : {}),
   };
@@ -159,31 +161,155 @@ query ($search: String, $type: MediaType) {
     genres
     description(asHtml: false)
     startDate { year }
-    coverImage { large }
+    coverImage { extraLarge large }
   }
 }`;
 
-/** Asks AniList for a title. Returns null when the service is unavailable or has no match. */
-export async function fetchAniListReference(title: string, type: MediaType, fetchImpl: typeof fetch = fetch): Promise<Reference | null> {
-  try {
-    const response = await fetchImpl("https://graphql.anilist.co", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({
-        query: anilistQuery,
-        variables: { search: title, type: type === "anime" ? "ANIME" : "MANGA" },
-      }),
-      signal: AbortSignal.timeout(8000),
-      cache: "no-store",
-    });
-    if (!response.ok) return null;
-    const payload = await response.json() as { data?: { Media?: Record<string, unknown> | null } };
-    const media = payload?.data?.Media;
-    if (!media || typeof media !== "object") return null;
-    return mapAniListMedia(media, type, title);
-  } catch {
+export const ANILIST_TIMEOUT_MS = 4000;
+export const ANILIST_MAX_ATTEMPTS = 2;
+export const ANILIST_RETRY_DELAY_MS = 200;
+export const ANILIST_CACHE_TTL_MS = 5 * 60 * 1000;
+export const ANILIST_CACHE_MAX_ENTRIES = 50;
+const ANILIST_ENDPOINT = "https://graphql.anilist.co";
+
+export type AniListErrorReason = "timeout" | "rate_limited" | "unavailable";
+export type AniListLookupResult =
+  | { status: "ok"; reference: Reference; cached: boolean }
+  | { status: "not_found" }
+  | { status: "error"; reason: AniListErrorReason; message: string };
+
+export const anilistErrorMessages: Record<AniListErrorReason, string> = {
+  timeout: "AniList did not respond in time. Try again, or fill the fields by hand.",
+  rate_limited: "AniList is receiving too many requests right now. Wait a moment and try again, or fill the fields by hand.",
+  unavailable: "AniList is unavailable right now. Try again, or fill the fields by hand.",
+};
+
+export type AniListFetchOptions = {
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  maxAttempts?: number;
+  retryDelayMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+};
+
+type CacheEntry = { reference: Reference; expiresAt: number };
+const anilistCache = new Map<string, CacheEntry>();
+
+export function clearAniListCache() {
+  anilistCache.clear();
+}
+
+function cacheKey(title: string, type: MediaType) {
+  return `${type}:${normalizeTitle(title)}`;
+}
+
+function copyReference(reference: Reference): Reference {
+  return { ...reference, ...(reference.genres ? { genres: [...reference.genres] } : {}) };
+}
+
+function readCached(key: string): Reference | null {
+  const entry = anilistCache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    anilistCache.delete(key);
     return null;
   }
+  anilistCache.delete(key);
+  anilistCache.set(key, entry);
+  return copyReference(entry.reference);
+}
+
+function writeCached(key: string, reference: Reference) {
+  if (anilistCache.size >= ANILIST_CACHE_MAX_ENTRIES && !anilistCache.has(key)) {
+    const oldest = anilistCache.keys().next().value;
+    if (oldest !== undefined) anilistCache.delete(oldest);
+  }
+  anilistCache.delete(key);
+  anilistCache.set(key, { reference: copyReference(reference), expiresAt: Date.now() + ANILIST_CACHE_TTL_MS });
+}
+
+const TIMEOUT_SENTINEL = Symbol("anilist-timeout");
+type AttemptOutcome =
+  | { status: "ok"; reference: Reference }
+  | { status: "not_found" }
+  | { status: "error"; reason: "rate_limited" }
+  | { status: "retry"; reason: "timeout" | "unavailable" };
+
+function isAbortError(error: unknown) {
+  return typeof error === "object" && error !== null && "name" in error && ["AbortError", "TimeoutError"].includes(String((error as { name: unknown }).name));
+}
+
+async function attemptAniList(title: string, type: MediaType, fetchImpl: typeof fetch, timeoutMs: number): Promise<AttemptOutcome> {
+  const controller = new AbortController();
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+      reject(TIMEOUT_SENTINEL);
+    }, timeoutMs);
+  });
+  try {
+    const response = await Promise.race([
+      fetchImpl(ANILIST_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({
+          query: anilistQuery,
+          variables: { search: title, type: type === "anime" ? "ANIME" : "MANGA" },
+        }),
+        signal: controller.signal,
+        cache: "no-store",
+      }),
+      timeout,
+    ]);
+    if (response.status === 404) return { status: "not_found" };
+    if (response.status === 429) return { status: "error", reason: "rate_limited" };
+    if (!response.ok) return { status: "retry", reason: "unavailable" };
+    let payload: { data?: { Media?: Record<string, unknown> | null } };
+    try {
+      payload = await Promise.race([response.json(), timeout]) as typeof payload;
+    } catch (error) {
+      if (timedOut || error === TIMEOUT_SENTINEL || isAbortError(error)) return { status: "retry", reason: "timeout" };
+      return { status: "retry", reason: "unavailable" };
+    }
+    const media = payload?.data?.Media;
+    if (!media || typeof media !== "object") return { status: "not_found" };
+    return { status: "ok", reference: mapAniListMedia(media, type, title) };
+  } catch (error) {
+    if (timedOut || error === TIMEOUT_SENTINEL || isAbortError(error)) return { status: "retry", reason: "timeout" };
+    return { status: "retry", reason: "unavailable" };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/** Asks AniList for a title with a timeout, one retry, and a small in-memory cache. */
+export async function fetchAniListReference(title: string, type: MediaType, options: AniListFetchOptions = {}): Promise<AniListLookupResult> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const timeoutMs = Math.max(1, options.timeoutMs ?? ANILIST_TIMEOUT_MS);
+  const maxAttempts = Math.max(1, Math.floor(options.maxAttempts ?? ANILIST_MAX_ATTEMPTS));
+  const retryDelayMs = Math.max(0, options.retryDelayMs ?? ANILIST_RETRY_DELAY_MS);
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  const key = cacheKey(title, type);
+  const cached = readCached(key);
+  if (cached) return { status: "ok", reference: cached, cached: true };
+  let lastRetry: "timeout" | "unavailable" = "unavailable";
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (attempt > 0 && retryDelayMs > 0) await sleep(retryDelayMs);
+    const outcome = await attemptAniList(title, type, fetchImpl, timeoutMs);
+    if (outcome.status === "ok") {
+      writeCached(key, outcome.reference);
+      return { status: "ok", reference: copyReference(outcome.reference), cached: false };
+    }
+    if (outcome.status === "not_found") return { status: "not_found" };
+    if (outcome.status === "error") {
+      return { status: "error", reason: outcome.reason, message: anilistErrorMessages[outcome.reason] };
+    }
+    lastRetry = outcome.reason;
+  }
+  return { status: "error", reason: lastRetry, message: anilistErrorMessages[lastRetry] };
 }
 
 /** Client-side check for a reference payload returned by the lookup route. */
