@@ -22,7 +22,7 @@ export function MediaCard({ entry, index = 0 }: { entry: Entry; index?: number }
   return <article className="card" data-stagger>
     <div className="card-frame">
       <Link href={`/title/${entry.id}`} className="card-poster" aria-label={`View ${entry.title}`}>
-        <ArtworkScene art={entry.art} entryId={entry.id} poster cover={entry.cover}/>
+        <ArtworkScene art={entry.art} entryId={entry.id} poster cover={entry.cover} printSize="small"/>
         <span className="card-num">{index + 1}</span>
         <span className="card-open" aria-hidden="true"><ArrowUpRight size={16} strokeWidth={1.5}/></span>
       </Link>

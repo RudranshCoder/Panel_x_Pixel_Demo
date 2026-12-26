@@ -269,7 +269,7 @@ export function DetailView({ id }: { id: string }) {
   return <>
     <Link className="back-link" href={`/${entry.type}`}><ArrowLeft size={16}/> Back to {entry.type} library</Link>
     <section className="detail-grid" data-reveal>
-      <div className="detail-poster"><ArtworkScene art={entry.art} entryId={entry.id} poster cover={entry.cover} eager/></div>
+      <div className="detail-poster"><ArtworkScene art={entry.art} entryId={entry.id} poster cover={entry.cover} eager printSize="full"/></div>
       <div className="detail-copy">
         <p className="eyebrow"><i/>{eyebrowMeta}</p>
         <h1>{entry.title}</h1>
