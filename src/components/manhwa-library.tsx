@@ -10,20 +10,20 @@ import { Counter, ProgressDial, Rail, WordSwap } from "./anime-motion";
 import { ManualAddDialog } from "./manual-add";
 import { Button } from "./ui";
 
-/* Neutral cloth covers for the standing spines. Quiet greys, each with light foil ink. */
+/* Warm cloth covers for the standing spines, matched to the Obsidian palette. */
 const spineStyles = [
-  { bg: "#34343a", ink: "#ecebe7" },
-  { bg: "#45403c", ink: "#f2eee8" },
-  { bg: "#2f3639", ink: "#e7ebec" },
-  { bg: "#3d3f38", ink: "#edece6" },
-  { bg: "#55504a", ink: "#f4f0ea" },
-  { bg: "#3b3740", ink: "#eeebf2" },
-  { bg: "#2a2b2f", ink: "#e9e8e5" },
-  { bg: "#8a847a", ink: "#1f1d1a" },
+  { bg: "#5a4638", ink: "#f1e9dd" },
+  { bg: "#4b3a35", ink: "#f1e9dd" },
+  { bg: "#3f4a3f", ink: "#eef0e8" },
+  { bg: "#5a3f34", ink: "#f7e9de" },
+  { bg: "#6a5848", ink: "#fbf3e8" },
+  { bg: "#463c44", ink: "#f0e9ee" },
+  { bg: "#3e4544", ink: "#eaf0ed" },
+  { bg: "#a08b72", ink: "#231a14" },
 ];
 /* Slight height and width changes keep the row from reading like a chart. */
-const bookHeights = [1, 1.04, 0.96, 1.02, 0.98, 1.05, 0.95, 1];
-const bookWidths = [1, 0.88, 1.1, 0.94, 1.06, 0.9, 1, 1.08];
+const bookHeights = [1, 1.03, 0.97, 1.01, 0.99, 1.02, 0.98, 1];
+const bookWidths = [1, 0.92, 1.08, 0.96, 1.04, 0.9, 1, 1.06];
 
 export function ManhwaLibrary() {
   const { entries } = useDemoStore();
@@ -84,15 +84,13 @@ export function ManhwaLibrary() {
                 const distance = Math.abs(offset);
                 const depth = Math.min(distance, 3);
                 const open = offset === 0;
-                const lean = offset === 0 ? 0 : Math.sign(offset) * (distance === 1 ? 1.8 : 0.8);
                 const spine = spineStyles[itemIndex % spineStyles.length];
                 const style = {
                   "--hs": bookHeights[itemIndex % bookHeights.length],
                   "--bw": bookWidths[itemIndex % bookWidths.length],
                   "--spine": spine.bg,
                   "--spine-ink": spine.ink,
-                  "--dim": 1 - depth * 0.05,
-                  "--lean": `${lean}deg`,
+                  "--dim": 1 - depth * 0.04,
                   zIndex: open ? 30 : 12 - depth,
                 } as CSSProperties;
                 return <button
