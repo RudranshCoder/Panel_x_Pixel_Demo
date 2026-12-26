@@ -187,7 +187,7 @@ export function ManualAddDialog({ onOpenChange, onAdded, initialType = "anime" }
               <label className="button photo-upload">Upload cover<input type="file" accept="image/jpeg,image/png,image/webp,image/avif" disabled={uploading} onChange={event => { const file = event.target.files?.[0]; event.currentTarget.value = ""; void onImageFile(file); }}/></label>
               {(cover || coverUrl) && <Button type="button" onClick={() => { setCover(null); setCoverUrl(""); }}>Remove cover</Button>}
             </div>
-            <p className="field-hint">JPEG, PNG, WebP or AVIF. Maximum 2 MB. Uploaded images stay in this browser. {uploading ? "Storing image…" : ""}</p>
+            <p className="field-hint">JPEG, PNG, WebP or AVIF. Maximum 2 MB. Images over 2000 px are scaled down before saving. Uploaded images stay in this browser. {uploading ? "Storing image…" : ""}</p>
           </div>
         </div>
       </div>

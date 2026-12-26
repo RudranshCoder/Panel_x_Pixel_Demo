@@ -21,7 +21,7 @@ A personal, local-first archive for anime, manga, manhwa, and manhua. Track prog
 
 - Your archive lives in this browser on this device. There is no account, server database, or cloud sync.
 - Titles, journal, and preferences are saved in `localStorage` under the versioned key `panel-pixel-archive-v3`.
-- Uploaded cover and panel images are saved in IndexedDB under the `panel-pixel-assets` database.
+- Uploaded cover and panel images are saved in IndexedDB under the `panel-pixel-assets` database. Images larger than 2000 px on the long edge are scaled down to 2000 px before saving, which keeps backups smaller.
 - Older data at `panel-pixel-demo-v2` is converted on first load. The old saved copy is kept.
 - Clearing browser data, using a different browser, or moving to another device can lose the archive. Export a backup to keep a copy.
 

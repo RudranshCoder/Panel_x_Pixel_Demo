@@ -2,6 +2,8 @@ import type { ArtworkRef, Entry } from "@/types/library";
 
 export const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/avif"] as const;
 export const MAX_IMAGE_BYTES = 2_000_000;
+export const MAX_UPLOAD_EDGE = 2000;
+export const RESIZED_IMAGE_TYPE = "image/jpeg";
 export const IMAGE_DB_NAME = "panel-pixel-assets";
 export const IMAGE_STORE_NAME = "assets";
 const IMAGE_DB_VERSION = 1;
@@ -85,10 +87,57 @@ function newId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
+/** Gives the pixel size after fitting an image inside a square of `maxEdge`. */
+export function scaledDimensions(width: number, height: number, maxEdge = MAX_UPLOAD_EDGE): { width: number; height: number; resized: boolean } {
+  const longest = Math.max(width, height);
+  if (!Number.isFinite(longest) || longest <= maxEdge) return { width, height, resized: false };
+  const scale = maxEdge / longest;
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)), resized: true };
+}
+
+function canvasToBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob | null> {
+  return new Promise(resolve => canvas.toBlob(resolve, RESIZED_IMAGE_TYPE, quality));
+}
+
+/** Scales images over 2000 px down before they are stored. Smaller images keep their bytes. */
+async function fitImageBlob(blob: Blob): Promise<Blob> {
+  if (typeof createImageBitmap !== "function" || typeof document === "undefined") return blob;
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(blob);
+  } catch {
+    throw new Error("Could not read this image. Choose a valid JPEG, PNG, WebP or AVIF file.");
+  }
+  try {
+    const size = scaledDimensions(bitmap.width, bitmap.height, MAX_UPLOAD_EDGE);
+    if (!size.resized) return blob;
+    const canvas = document.createElement("canvas");
+    canvas.width = size.width;
+    canvas.height = size.height;
+    const context = canvas.getContext("2d");
+    if (!context) return blob;
+    context.fillStyle = "#151312";
+    context.fillRect(0, 0, size.width, size.height);
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = "high";
+    context.drawImage(bitmap, 0, 0, size.width, size.height);
+    let quality = 0.86;
+    let output = await canvasToBlob(canvas, quality);
+    while (output && output.size > MAX_IMAGE_BYTES && quality > 0.6) {
+      quality -= 0.1;
+      output = await canvasToBlob(canvas, quality);
+    }
+    return output ?? blob;
+  } finally {
+    bitmap.close?.();
+  }
+}
+
 export async function putImageBlob(blob: Blob, name = "image"): Promise<StoredImage> {
   const check = validateImageFile({ type: blob.type, size: blob.size, name });
   if (!check.ok) throw new Error(check.error);
-  const record: StoredImage = { id: newId(), blob, type: blob.type, name: name.slice(0, 200), createdAt: new Date().toISOString() };
+  const fitted = await fitImageBlob(blob);
+  const record: StoredImage = { id: newId(), blob: fitted, type: fitted.type, name: name.slice(0, 200), createdAt: new Date().toISOString() };
   const db = await openDatabase();
   const tx = db.transaction(IMAGE_STORE_NAME, "readwrite");
   tx.objectStore(IMAGE_STORE_NAME).put(record);

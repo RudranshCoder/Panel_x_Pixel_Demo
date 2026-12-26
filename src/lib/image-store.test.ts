@@ -2,8 +2,8 @@ import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  IMAGE_DB_NAME, MAX_IMAGE_BYTES, blobToDataUrl, dataUrlToBlob, deleteImage, getImage,
-  listImageIds, migrateLegacyImages, putImageBlob, releaseUnusedImages, resetImageStoreForTests, usedAssetIds, validateImageFile,
+  IMAGE_DB_NAME, MAX_IMAGE_BYTES, MAX_UPLOAD_EDGE, blobToDataUrl, dataUrlToBlob, deleteImage, getImage,
+  listImageIds, migrateLegacyImages, putImageBlob, releaseUnusedImages, resetImageStoreForTests, scaledDimensions, usedAssetIds, validateImageFile,
 } from "@/lib/image-store";
 import { baseEntry } from "@/lib/test-helpers";
 
@@ -32,6 +32,15 @@ describe("image validation", () => {
 
   it("rejects invalid input before it reaches storage", async () => {
     await expect(putImageBlob(new Blob(["x"], { type: "image/svg+xml" }))).rejects.toThrow(/SVG/);
+  });
+
+  it("fits large images inside the upload edge and leaves small images alone", () => {
+    expect(MAX_UPLOAD_EDGE).toBe(2000);
+    expect(scaledDimensions(4000, 3000)).toEqual({ width: 2000, height: 1500, resized: true });
+    expect(scaledDimensions(1000, 4000)).toEqual({ width: 500, height: 2000, resized: true });
+    expect(scaledDimensions(3001, 3000)).toEqual({ width: 2000, height: 1999, resized: true });
+    expect(scaledDimensions(2000, 1999)).toEqual({ width: 2000, height: 1999, resized: false });
+    expect(scaledDimensions(800, 600)).toEqual({ width: 800, height: 600, resized: false });
   });
 });
 
