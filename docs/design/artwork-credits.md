@@ -1,6 +1,6 @@
 # Artwork credits
 
-The demo titles are fictional. Their illustrations are public-domain prints from The Metropolitan Museum of Art's Open Access collection, used as editorial artwork for the preview. They are not covers of actual anime, manga or manhwa.
+The demo titles are fictional. Their illustrations are public-domain prints from The Metropolitan Museum of Art's Open Access collection, used as editorial artwork for the preview. They are not covers of actual anime, manga or manhwa. Each local print is stored at up to 4K resolution (3840 px on the long edge).
 
 | Local image | Collection record |
 | --- | --- |
