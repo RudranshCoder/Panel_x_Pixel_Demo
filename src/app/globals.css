@@ -1740,6 +1740,11 @@ select option { background: #151312; color: var(--paper); }
 
 /* Phase 1: local data, save banners, and form messages */
 .page-loading { min-height: 55vh; display: grid; place-items: center; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.not-found { min-height: 55vh; max-width: 560px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 14px; padding: 24px 0; }
+.not-found .mono { color: var(--ember); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; }
+.not-found h1 { font-family: var(--serif); font-size: clamp(38px, 6vw, 64px); line-height: 1; letter-spacing: -.02em; color: var(--paper); }
+.not-found .lede { max-width: 42ch; text-align: left; color: var(--muted); font-size: 14px; line-height: 1.7; }
+.not-found .button { margin-top: 10px; }
 .save-banner { margin: 12px clamp(16px, 4vw, 54px) 0; padding: 10px 14px; border: 1px solid var(--hair-2); border-radius: 4px; background: #211c19; color: var(--ember-soft); font-family: var(--mono); font-size: 11px; line-height: 1.55; }
 .save-banner.is-memory-only { border-color: var(--hair-2); color: var(--amber); }
 .form-message { margin: 12px 0 0; padding: 9px 11px; border-left: 2px solid var(--sage); border-radius: 0 3px 3px 0; background: rgba(141, 157, 122, .08); color: var(--paper); font-size: 12px; line-height: 1.55; }

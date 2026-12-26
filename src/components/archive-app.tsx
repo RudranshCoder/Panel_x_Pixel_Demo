@@ -86,7 +86,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const label = navigation.find(item => item.id === section)?.label ?? "Title details";
+  const label = navigation.find(item => item.id === section)?.label ?? (section === "title" ? "Title details" : "Not found");
   const index = navigation.findIndex(item => item.id === section) + 1 || 8;
   const stageClass = phase === "leaving" ? " is-leaving" : phase === "entering" && key === shown.key ? " is-entering" : "";
   return <div className={`app ${section === "dashboard" ? "is-home" : ""} ${reduceMotion ? "reduce-motion" : ""} ${compact ? "compact" : ""}`}>
