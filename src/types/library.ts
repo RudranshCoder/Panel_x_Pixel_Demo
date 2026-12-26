@@ -24,6 +24,7 @@ export interface Entry {
   genres: string[];
   synopsis: string;
   notes?: string;
+  updatedAt?: string;
   art: Artwork;
 }
 export type ActivityKind = "progress" | "status" | "completed" | "added";

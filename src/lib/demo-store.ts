@@ -32,7 +32,6 @@ export type DemoState = {
   storage: StorageState;
 };
 
-const MAX_ACTIVITY = 30;
 const seedActivity: ActivityItem[] = [
   { id: "seed-1", entryId: "frieren", title: "Frieren: Beyond Journey's End", type: "anime", kind: "progress", detail: "Watched episode 12 of 28", at: "2026-12-18T20:10:00.000Z" },
   { id: "seed-2", entryId: "tower-of-god", title: "Tower of God", type: "manhwa", kind: "progress", detail: "Read chapter 520 of 600", at: "2026-12-17T22:40:00.000Z" },
@@ -344,7 +343,7 @@ export function newActivity(entry: Pick<Entry, "id" | "title" | "type">, kind: A
 }
 
 export function pushActivity(state: DemoState, ...items: ActivityItem[]): DemoState {
-  return { ...state, activity: [...items, ...state.activity].slice(0, MAX_ACTIVITY) };
+  return { ...state, activity: [...items, ...state.activity] };
 }
 
 export function undoActivity(activityId: string): SaveResult {
@@ -362,7 +361,7 @@ export function undoActivity(activityId: string): SaveResult {
     if (status === "in_progress" && nextProgress >= target.total) { status = "completed"; nextProgress = target.total; }
     return {
       ...state,
-      entries: state.entries.map(entry => entry.id === item.entryId ? { ...entry, progress: nextProgress, status } : entry),
+      entries: state.entries.map(entry => entry.id === item.entryId ? { ...entry, progress: nextProgress, status, updatedAt: new Date().toISOString() } : entry),
       activity: state.activity.filter(entry => entry.id !== activityId),
     };
   });
@@ -392,7 +391,7 @@ export function changeEntry(id: string, changes: Partial<Entry>, options: { conf
     total: plan.total,
   });
   if (!validated.ok) return { ok: false, error: validated.errors[0] };
-  const next = validated.value;
+  const next = { ...validated.value, updatedAt: new Date().toISOString() };
   const undo = { progress: previous.progress, status: previous.status };
   let result: DemoState = { ...current, entries: current.entries.map(entry => entry.id === id ? next : entry) };
   if (completionIsNew(previous, next)) {

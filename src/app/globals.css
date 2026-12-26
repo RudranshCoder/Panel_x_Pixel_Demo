@@ -297,6 +297,7 @@ a.journal-link:hover .journal-node { transform: scale(1.25); }
 .undo-btn svg { transition: transform .4s var(--ease); }
 .undo-btn:hover svg { transform: rotate(-70deg); }
 .journal-more { display: flex; justify-content: center; margin-top: 16px; }
+.journal-pager { align-items: center; flex-wrap: wrap; gap: 10px 14px; }
 @media (hover: hover) and (pointer: fine) {
   .journal-actions { opacity: 0; transform: translateX(10px); transition: opacity .25s ease, transform .4s var(--ease); }
   .journal-row:hover .journal-actions, .journal-row:focus-within .journal-actions { opacity: 1; transform: none; }

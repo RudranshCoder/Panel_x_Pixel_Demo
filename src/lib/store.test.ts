@@ -372,3 +372,30 @@ describe("archive protection", () => {
   });
 });
 
+describe("journal retention and updated times", () => {
+  it("keeps every journal event instead of dropping old ones", async () => {
+    await initStore();
+    updateDemo(state => ({ ...state, entries: [addedEntry({ id: "long-run", title: "Long Run", total: 100, progress: 0 }), ...state.entries] }));
+    for (let step = 1; step <= 40; step += 1) expect(changeEntry("long-run", { progress: step }).ok).toBe(true);
+    expect(getStoreState().activity.filter(item => item.entryId === "long-run")).toHaveLength(40);
+    const saved = JSON.parse(storage.getItem(ARCHIVE_KEY)!);
+    expect(saved.activity.filter((item: { entryId: string }) => item.entryId === "long-run")).toHaveLength(40);
+    resetStoreForTests();
+    await initStore();
+    expect(getStoreState().activity).toHaveLength(saved.activity.length);
+  });
+
+  it("stamps updatedAt on edits, favorites, and undo, and keeps it in storage", async () => {
+    await initStore();
+    expect(changeEntry("frieren", { progress: 13 }).ok).toBe(true);
+    const first = getStoreState().entries.find(entry => entry.id === "frieren")?.updatedAt;
+    expect(typeof first).toBe("string");
+    await new Promise(resolve => setTimeout(resolve, 5));
+    expect(changeEntry("frieren", { favorite: true }).ok).toBe(true);
+    const second = getStoreState().entries.find(entry => entry.id === "frieren")?.updatedAt;
+    expect(typeof second).toBe("string");
+    expect(second).not.toBe(first);
+    const saved = JSON.parse(storage.getItem(ARCHIVE_KEY)!);
+    expect(saved.entries.find((entry: { id: string }) => entry.id === "frieren").updatedAt).toBe(second);
+  });
+});

@@ -39,12 +39,16 @@ function activityDate(iso: string) {
   return `${monthNames[date.getMonth()]} ${date.getDate()}`;
 }
 
+const JOURNAL_PAGE_SIZE = 6;
+
 function ActivityTimeline({ entries, activity }: { entries: Entry[]; activity: ActivityItem[] }) {
   const [progressId, setProgressId] = useState<string | null>(null);
-  const [showAll, setShowAll] = useState(false);
+  const [page, setPage] = useState(0);
   const listRef = useRef<HTMLOListElement>(null);
-  const items = showAll ? activity : activity.slice(0, 6);
-  useStagger(listRef, `${showAll}:${activity.map(item => item.id).join(",")}`, "[data-stagger]", true);
+  const pageCount = Math.max(1, Math.ceil(activity.length / JOURNAL_PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount - 1);
+  const items = activity.slice(currentPage * JOURNAL_PAGE_SIZE, (currentPage + 1) * JOURNAL_PAGE_SIZE);
+  useStagger(listRef, `${currentPage}:${items.map(item => item.id).join(",")}`, "[data-stagger]", true);
   if (!items.length) return <EmptyState title="Nothing logged yet"><p>Update progress on a title to open the journal.</p></EmptyState>;
   const progressEntry = progressId ? entries.find(entry => entry.id === progressId) : undefined;
   return <>
@@ -68,7 +72,11 @@ function ActivityTimeline({ entries, activity }: { entries: Entry[]; activity: A
         </li>;
       })}
     </ol>
-    {activity.length > 6 && <div className="journal-more"><button type="button" className="button button-ghost" aria-expanded={showAll} onClick={() => setShowAll(value => !value)}>{showAll ? "Show fewer entries" : `Show all ${activity.length} entries`}</button></div>}
+    {activity.length > JOURNAL_PAGE_SIZE && <div className="journal-more journal-pager">
+      <button type="button" className="button button-ghost" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</button>
+      <span className="mono muted" aria-live="polite">Page {currentPage + 1} of {pageCount} · {activity.length} entries</span>
+      <button type="button" className="button button-ghost" disabled={currentPage >= pageCount - 1} onClick={() => setPage(currentPage + 1)}>Next</button>
+    </div>}
     {progressEntry && <ProgressDialog entry={progressEntry} open onOpenChange={open => { if (!open) setProgressId(null); }}/>}
   </>;
 }
@@ -210,7 +218,7 @@ export function Dashboard() {
 }
 
 export function LibraryView({ type }: { type: MediaType }) {
-  const { entries } = useDemoStore();
+  const { entries, activity } = useDemoStore();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<Status | "all">("all");
   const [favorites, setFavorites] = useState(false);
@@ -219,8 +227,19 @@ export function LibraryView({ type }: { type: MediaType }) {
   const [manualOpen, setManualOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const filtered = entries.filter(entry => entry.type === type && (status === "all" || entry.status === status) && (!favorites || entry.favorite) && entry.title.toLowerCase().includes(query.toLowerCase()));
+  const journalTime = new Map<string, number>();
+  for (const item of activity) {
+    const time = Date.parse(item.at);
+    if (Number.isNaN(time)) continue;
+    journalTime.set(item.entryId, Math.max(journalTime.get(item.entryId) ?? 0, time));
+  }
+  const lastUpdated = (entry: Entry) => {
+    const own = entry.updatedAt ? Date.parse(entry.updatedAt) : NaN;
+    return Math.max(Number.isNaN(own) ? 0 : own, journalTime.get(entry.id) ?? 0);
+  };
   if (sort === "title") filtered.sort((a, b) => a.title.localeCompare(b.title));
   if (sort === "score") filtered.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+  if (sort === "updated") filtered.sort((a, b) => lastUpdated(b) - lastUpdated(a) || a.title.localeCompare(b.title));
   const name = type === "anime" ? "Anime" : "Manga";
   const spotlight = entries.find(entry => entry.type === "anime" && entry.status === "in_progress");
   const spotlightPercent = spotlight?.total ? Math.min(1, spotlight.progress / spotlight.total) : 0;
@@ -246,7 +265,7 @@ export function LibraryView({ type }: { type: MediaType }) {
         <div className="toolbar">
           <label className="search-input"><Search size={16}/><input placeholder="Search your library" value={query} onChange={event => setQuery(event.target.value)}/></label>
           <button type="button" className={`chip ${favorites ? "is-selected" : ""}`} aria-pressed={favorites} onClick={() => setFavorites(!favorites)}><Heart size={16} fill={favorites ? "currentColor" : "none"}/> Favorites</button>
-          <select aria-label="Sort titles" value={sort} onChange={event => setSort(event.target.value)}><option value="recent">Collection order</option><option value="title">Title A–Z</option><option value="score">Highest score</option></select>
+          <select aria-label="Sort titles" value={sort} onChange={event => setSort(event.target.value)}><option value="recent">Collection order</option><option value="updated">Last updated</option><option value="title">Title A–Z</option><option value="score">Highest score</option></select>
         </div>
       </>}
       <p className="result-count mono">{filtered.length} {filtered.length === 1 ? "title" : "titles"}</p>

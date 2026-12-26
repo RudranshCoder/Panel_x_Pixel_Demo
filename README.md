@@ -9,10 +9,10 @@ A personal, local-first archive for anime, manga, manhwa, and manhua. Track prog
 | Feature | Description |
 | --- | --- |
 | Dashboard | Shows a featured title, collection summary, shelf, and tracking journal. |
-| Libraries | Separate shelves for anime, manga, manhwa, and manhua. Each library supports search, filters, sorting, favorites, and a grid view. |
+| Libraries | Separate shelves for anime, manga, manhwa, and manhua. Each library supports search, filters, sorting (including last updated), favorites, and a grid view. |
 | Title details | Edit title data, status, progress, score, genres, synopsis, notes, and cover or manga panel images. |
 | Progress tracking | Update progress with status rules. Completed, planned, on-hold, and dropped states stay consistent. |
-| Journal | Records progress, status, completed, and added events. You can undo the last progress or status change. |
+| Journal | Keeps every progress, status, completed, and added event, shown in pages of six. You can undo the last progress or status change. |
 | Statistics | Shows counts by medium and status, plus your score distribution. |
 | Settings | Display preferences, Local Data status, backup export and import, and archive reset. |
 | Metadata lookup | Looks up a title on AniList by title and media type. Falls back to the bundled local catalog when AniList is unreachable. |

@@ -142,6 +142,7 @@ export function ManualAddDialog({ onOpenChange, onAdded, initialType = "anime" }
       format: defaultFormat(type),
       genres,
       synopsis: synopsis.trim(),
+      updatedAt: new Date().toISOString(),
       art: "forest",
     };
     const validated = validateEntryInput(raw);

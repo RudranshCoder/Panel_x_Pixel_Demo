@@ -137,6 +137,7 @@ export function validateEntryInput(input: unknown): ValidationResult<Entry> {
     else if (input.notes.trim()) notes = input.notes.trim();
   }
   if (!isArtwork(input.art)) errors.push("Choose a valid fallback artwork.");
+  const updatedAt = typeof input.updatedAt === "string" && !Number.isNaN(new Date(input.updatedAt).getTime()) ? input.updatedAt : undefined;
 
   let seasons: number | undefined;
   let volumes: number | undefined;
@@ -185,6 +186,7 @@ export function validateEntryInput(input: unknown): ValidationResult<Entry> {
       genres,
       synopsis,
       ...(notes ? { notes } : {}),
+      ...(updatedAt ? { updatedAt } : {}),
       art: input.art,
     },
   };
@@ -231,6 +233,7 @@ export function normalizeEntry(input: unknown, fallbackYear = 2025): Entry | nul
     : [];
   const synopsis = typeof input.synopsis === "string" ? input.synopsis.trim().slice(0, ENTRY_LIMITS.synopsis) : "";
   const rawNotes = typeof input.notes === "string" ? input.notes.trim().slice(0, ENTRY_LIMITS.notes) : "";
+  const updatedAt = typeof input.updatedAt === "string" && !Number.isNaN(new Date(input.updatedAt).getTime()) ? input.updatedAt : undefined;
   const score = isInteger(input.score) && input.score >= 1 && input.score <= 10 ? input.score : null;
   const year = clampInteger(input.year, ENTRY_LIMITS.yearMin, ENTRY_LIMITS.yearMax, fallbackYear);
   const hasCover = Object.prototype.hasOwnProperty.call(input, "cover") && input.cover !== undefined;
@@ -251,6 +254,7 @@ export function normalizeEntry(input: unknown, fallbackYear = 2025): Entry | nul
     genres,
     synopsis,
     ...(rawNotes ? { notes: rawNotes } : {}),
+    ...(updatedAt ? { updatedAt } : {}),
     art: isArtwork(input.art) ? input.art : "forest",
   };
 }
