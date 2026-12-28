@@ -1,7 +1,8 @@
-import type { ArtworkRef, Entry } from "@/types/library";
+import type { Entry } from "@/types/library";
 
 export const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/avif"] as const;
 export const MAX_IMAGE_BYTES = 2_000_000;
+export const MAX_UPLOAD_BYTES = 25_000_000;
 export const MAX_UPLOAD_EDGE = 2000;
 export const RESIZED_IMAGE_TYPE = "image/jpeg";
 export const IMAGE_DB_NAME = "panel-pixel-assets";
@@ -20,7 +21,7 @@ type FileLike = { type: string; size: number; name?: string };
 
 export type ImageValidation = { ok: true } | { ok: false; error: string };
 
-export function validateImageFile(file: FileLike): ImageValidation {
+export function validateImageFile(file: FileLike, maxBytes = MAX_IMAGE_BYTES): ImageValidation {
   const type = (file.type || "").toLowerCase();
   const name = file.name ?? "";
   if (type === "image/svg+xml" || /\.svg$/i.test(name)) {
@@ -30,8 +31,13 @@ export function validateImageFile(file: FileLike): ImageValidation {
     return { ok: false, error: "Choose a JPEG, PNG, WebP or AVIF image." };
   }
   if (!Number.isFinite(file.size) || file.size <= 0) return { ok: false, error: "The image file is empty." };
-  if (file.size > MAX_IMAGE_BYTES) return { ok: false, error: "Image is too large. Use an image under 2 MB." };
+  if (file.size > maxBytes) return { ok: false, error: `Image is too large. Use an image under ${Math.round(maxBytes / 1_000_000)} MB.` };
   return { ok: true };
+}
+
+/** Checks a file chosen at upload time. Large source files are allowed and resized before storage. */
+export function validateImageUpload(file: FileLike): ImageValidation {
+  return validateImageFile(file, MAX_UPLOAD_BYTES);
 }
 
 function isAvailable(): boolean {
@@ -99,7 +105,7 @@ function canvasToBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob 
   return new Promise(resolve => canvas.toBlob(resolve, RESIZED_IMAGE_TYPE, quality));
 }
 
-/** Scales images over 2000 px down before they are stored. Smaller images keep their bytes. */
+/** Scales images over 2000 px down and re-encodes images over 2 MB before they are stored. */
 async function fitImageBlob(blob: Blob): Promise<Blob> {
   if (typeof createImageBitmap !== "function" || typeof document === "undefined") return blob;
   let bitmap: ImageBitmap;
@@ -110,7 +116,7 @@ async function fitImageBlob(blob: Blob): Promise<Blob> {
   }
   try {
     const size = scaledDimensions(bitmap.width, bitmap.height, MAX_UPLOAD_EDGE);
-    if (!size.resized) return blob;
+    if (!size.resized && blob.size <= MAX_IMAGE_BYTES) return blob;
     const canvas = document.createElement("canvas");
     canvas.width = size.width;
     canvas.height = size.height;
@@ -123,20 +129,24 @@ async function fitImageBlob(blob: Blob): Promise<Blob> {
     context.drawImage(bitmap, 0, 0, size.width, size.height);
     let quality = 0.86;
     let output = await canvasToBlob(canvas, quality);
-    while (output && output.size > MAX_IMAGE_BYTES && quality > 0.6) {
-      quality -= 0.1;
+    while (output && output.size > MAX_IMAGE_BYTES && quality > 0.45) {
+      quality = Math.max(0.45, quality - 0.08);
       output = await canvasToBlob(canvas, quality);
     }
-    return output ?? blob;
+    if (!output) throw new Error("Could not prepare this image for saving. Try another file.");
+    return output;
   } finally {
     bitmap.close?.();
   }
 }
 
 export async function putImageBlob(blob: Blob, name = "image"): Promise<StoredImage> {
-  const check = validateImageFile({ type: blob.type, size: blob.size, name });
-  if (!check.ok) throw new Error(check.error);
+  const typeCheck = validateImageUpload({ type: blob.type, size: blob.size, name });
+  if (!typeCheck.ok) throw new Error(typeCheck.error);
   const fitted = await fitImageBlob(blob);
+  const check = validateImageFile({ type: fitted.type, size: 1, name });
+  if (!check.ok) throw new Error(check.error);
+  if (fitted.size > MAX_IMAGE_BYTES) throw new Error("Image is still too large after resizing. Try another image.");
   const record: StoredImage = { id: newId(), blob: fitted, type: fitted.type, name: name.slice(0, 200), createdAt: new Date().toISOString() };
   const db = await openDatabase();
   const tx = db.transaction(IMAGE_STORE_NAME, "readwrite");
@@ -146,9 +156,7 @@ export async function putImageBlob(blob: Blob, name = "image"): Promise<StoredIm
   return record;
 }
 
-export async function putImageFile(file: File): Promise<StoredImage> {
-  const check = validateImageFile(file);
-  if (!check.ok) throw new Error(check.error);
+export function putImageFile(file: File): Promise<StoredImage> {
   return putImageBlob(file, file.name || "image");
 }
 
@@ -242,45 +250,6 @@ export function dataUrlToBlob(dataUrl: string): Blob | null {
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
   if (bytes.length > MAX_IMAGE_BYTES) return null;
   return new Blob([bytes], { type });
-}
-
-/**
- * Moves old base64 covers into IndexedDB. It is all-or-nothing: when any image
- * fails, created images are removed and the original entries are returned.
- */
-export async function migrateLegacyImages(entries: Entry[]): Promise<{ entries: Entry[]; moved: number; errors: string[] }> {
-  const errors: string[] = [];
-  const created: string[] = [];
-  const next = entries.map(entry => ({ ...entry }));
-  for (const entry of next) {
-    for (const field of ["cover", "panel"] as const) {
-      const ref: ArtworkRef | null | undefined = entry[field];
-      if (!ref || ref.kind !== "remote" || !ref.url.startsWith("data:")) continue;
-      const label = field === "panel" ? "panel image" : "cover image";
-      const blob = dataUrlToBlob(ref.url);
-      if (!blob) {
-        errors.push(`${entry.title}: the old ${label} could not be read.`);
-        continue;
-      }
-      const check = validateImageFile({ type: blob.type, size: blob.size, name: `${entry.id}-${field}` });
-      if (!check.ok) {
-        errors.push(`${entry.title}: ${check.error}`);
-        continue;
-      }
-      try {
-        const stored = await putImageBlob(blob, `${entry.id}-${field}`);
-        created.push(stored.id);
-        entry[field] = { kind: "local", assetId: stored.id };
-      } catch (error) {
-        errors.push(`${entry.title}: ${error instanceof Error ? error.message : "image storage failed."}`);
-      }
-    }
-  }
-  if (errors.length) {
-    await deleteImages(created);
-    return { entries, moved: 0, errors };
-  }
-  return { entries: next, moved: created.length, errors };
 }
 
 export function resetImageStoreForTests(): void {

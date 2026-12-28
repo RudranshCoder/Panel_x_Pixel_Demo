@@ -1,14 +1,15 @@
 "use client";
 import { useState } from "react";
 import Image from "next/image";
-import { ImagePlus, Wand2 } from "lucide-react";
-import type { ArtworkRef, Entry, MediaType } from "@/types/library";
+import { Wand2 } from "lucide-react";
+import type { Artwork, ArtworkRef, Entry, MediaType } from "@/types/library";
 import { countLabel, totalLabel, unitSingular } from "@/types/library";
+import { coverChoiceSrc, coverChoices } from "@/data/covers";
 import { genreOptions } from "@/data/genres";
 import { newActivity, pushActivity, updateDemo, useDemoStore } from "@/lib/demo-store";
 import { Button, Dialog } from "./ui";
 import { useArtworkUrl } from "./artwork";
-import { putImageFile, validateImageFile } from "@/lib/image-store";
+import { putImageFile } from "@/lib/image-store";
 import { isHttpUrl, validateEntryInput } from "@/lib/validation";
 import { isValidReferencePayload, type Reference } from "@/lib/metadata";
 
@@ -36,9 +37,11 @@ export function ManualAddDialog({ onOpenChange, onAdded, initialType = "anime" }
   const [synopsis, setSynopsis] = useState("");
   const [cover, setCover] = useState<ArtworkRef | null>(null);
   const [coverUrl, setCoverUrl] = useState("");
+  const [art, setArt] = useState<Artwork>("forest");
   const [lookupTitle, setLookupTitle] = useState("");
   const [fetching, setFetching] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [failedPreview, setFailedPreview] = useState<string | null>(null);
 
@@ -102,8 +105,6 @@ export function ManualAddDialog({ onOpenChange, onAdded, initialType = "anime" }
 
   async function onImageFile(file: File | undefined) {
     if (!file) return;
-    const check = validateImageFile(file);
-    if (!check.ok) { setNotice({ kind: "error", text: check.error }); return; }
     setUploading(true);
     setNotice(null);
     try {
@@ -117,7 +118,19 @@ export function ManualAddDialog({ onOpenChange, onAdded, initialType = "anime" }
     }
   }
 
-  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+  async function lookupCover(query: string, lookupType: MediaType): Promise<string | null> {
+    try {
+      const response = await fetch(`/api/reference?title=${encodeURIComponent(query)}&type=${lookupType}`);
+      if (!response.ok) return null;
+      const payload = await response.json() as LookupPayload;
+      if (payload?.ok !== true || !isValidReferencePayload(payload.reference)) return null;
+      return payload.reference.cover && isHttpUrl(payload.reference.cover) ? payload.reference.cover : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const nextTitle = title.trim();
     if (coverUrl.trim() && !isHttpUrl(coverUrl)) { setNotice({ kind: "error", text: "Cover must be an http(s) image link or an uploaded image." }); return; }
@@ -125,6 +138,17 @@ export function ManualAddDialog({ onOpenChange, onAdded, initialType = "anime" }
       setNotice({ kind: "error", text: `"${nextTitle || "This title"}" is already in your ${type} library.` });
       return;
     }
+    setSaving(true);
+    let finalCover = cover;
+    if (nextTitle && !finalCover && !coverUrl.trim()) {
+      const found = await lookupCover(nextTitle, type);
+      if (found) {
+        finalCover = { kind: "remote", url: found };
+        setCover(finalCover);
+        setCoverUrl(found);
+      }
+    }
+    setSaving(false);
     const countText = countValue.trim();
     const raw = {
       id: newId(),
@@ -134,7 +158,7 @@ export function ManualAddDialog({ onOpenChange, onAdded, initialType = "anime" }
       progress: 0,
       total: Number(total),
       ...(isAnime ? { seasons: countText === "" ? undefined : Number(countText) } : { volumes: countText === "" ? undefined : Number(countText) }),
-      cover: cover ?? null,
+      cover: finalCover ?? null,
       panel: null,
       score: null,
       favorite: false,
@@ -143,18 +167,19 @@ export function ManualAddDialog({ onOpenChange, onAdded, initialType = "anime" }
       genres,
       synopsis: synopsis.trim(),
       updatedAt: new Date().toISOString(),
-      art: "forest",
+      art,
     };
     const validated = validateEntryInput(raw);
     if (!validated.ok) { setNotice({ kind: "error", text: validated.errors.join(" ") }); return; }
     const entry: Entry = validated.value;
     const result = updateDemo(state => pushActivity({ ...state, entries: [entry, ...state.entries] }, newActivity(entry, "added", "Added to library")));
-    onAdded(entry.title, result.ok, result.ok ? undefined : (result.error ?? "Save failed. Changes are in memory only."));
+    onAdded(entry.title, result.ok, result.ok ? undefined : result.error);
     onOpenChange(false);
   }
 
   const completedUnit = unitSingular(type);
   const previewBroken = Boolean(coverPreview.src && failedPreview === coverPreview.src);
+  const previewSrc = coverPreview.src && !previewBroken ? coverPreview.src : coverChoiceSrc(art);
 
   return <Dialog open onOpenChange={onOpenChange} title="Add a title">
     <form onSubmit={handleSubmit} noValidate>
@@ -173,9 +198,7 @@ export function ManualAddDialog({ onOpenChange, onAdded, initialType = "anime" }
 
       <div className="field-label">Cover
         <div className="photo-row">
-          {coverPreview.src && !previewBroken
-            ? <div className="photo-preview"><Image src={coverPreview.src} alt="Cover preview" width={156} height={234} unoptimized onError={() => setFailedPreview(coverPreview.src)}/></div>
-            : <div className="photo-preview is-empty"><ImagePlus size={20}/></div>}
+          <div className="photo-preview"><Image src={previewSrc} alt="Cover preview" width={156} height={234} unoptimized onError={() => { if (coverPreview.src) setFailedPreview(coverPreview.src); }}/></div>
           <div className="photo-fields">
             <input
               value={cover?.kind === "local" ? "Uploaded image (stored in this browser)" : coverUrl}
@@ -188,9 +211,20 @@ export function ManualAddDialog({ onOpenChange, onAdded, initialType = "anime" }
               <label className="button photo-upload">Upload cover<input type="file" accept="image/jpeg,image/png,image/webp,image/avif" disabled={uploading} onChange={event => { const file = event.target.files?.[0]; event.currentTarget.value = ""; void onImageFile(file); }}/></label>
               {(cover || coverUrl) && <Button type="button" onClick={() => { setCover(null); setCoverUrl(""); }}>Remove cover</Button>}
             </div>
-            <p className="field-hint">JPEG, PNG, WebP or AVIF. Maximum 2 MB. Images over 2000 px are scaled down before saving. Uploaded images stay in this browser. {uploading ? "Storing image…" : ""}</p>
+            <p className="field-hint">JPEG, PNG, WebP or AVIF. Maximum 25 MB. Images over 2000 px are scaled down before saving. Uploaded images stay in this browser. {uploading ? "Storing image…" : ""}</p>
           </div>
         </div>
+        <span className="cover-choices-label">Or pick a cover style</span>
+        <div className="cover-choices" role="group" aria-label="Cover style choices">
+          {coverChoices.map(choice => {
+            const selected = !cover && !coverUrl.trim() && art === choice.id;
+            return <button type="button" key={choice.id} className={`cover-choice${selected ? " is-selected" : ""}`} aria-pressed={selected} onClick={() => { setCover(null); setCoverUrl(""); setArt(choice.id); setNotice(null); }}>
+              <Image src={choice.src} alt="" width={54} height={81} unoptimized/>
+              <span>{choice.label}</span>
+            </button>;
+          })}
+        </div>
+        <p className="field-hint">When you add the title, the app asks AniList for its cover. If none is found, the selected cover style is used.</p>
       </div>
 
       <div className="field-label">Genres
@@ -204,7 +238,7 @@ export function ManualAddDialog({ onOpenChange, onAdded, initialType = "anime" }
 
       <label className="field-label">Synopsis<textarea value={synopsis} onChange={event => setSynopsis(event.target.value)} rows={3} maxLength={5000}/></label>
       <p className="reference-note">Starts as Planned with 0 {completedUnit === "episode" ? "episodes" : "chapters"} completed</p>
-      <Button variant="primary" type="submit" className="sheet-submit" disabled={uploading}>Add title</Button>
+      <Button variant="primary" type="submit" className="sheet-submit" disabled={uploading || saving}>{saving ? "Adding…" : "Add title"}</Button>
     </form>
   </Dialog>;
 }

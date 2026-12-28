@@ -2,8 +2,8 @@ import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  IMAGE_DB_NAME, MAX_IMAGE_BYTES, MAX_UPLOAD_EDGE, blobToDataUrl, dataUrlToBlob, deleteImage, getImage,
-  listImageIds, migrateLegacyImages, putImageBlob, releaseUnusedImages, resetImageStoreForTests, scaledDimensions, usedAssetIds, validateImageFile,
+  IMAGE_DB_NAME, MAX_IMAGE_BYTES, MAX_UPLOAD_BYTES, MAX_UPLOAD_EDGE, blobToDataUrl, dataUrlToBlob, deleteImage, getImage,
+  listImageIds, putImageBlob, releaseUnusedImages, resetImageStoreForTests, scaledDimensions, usedAssetIds, validateImageFile, validateImageUpload,
 } from "@/lib/image-store";
 import { baseEntry } from "@/lib/test-helpers";
 
@@ -28,6 +28,17 @@ describe("image validation", () => {
     expect(validateImageFile({ type: "text/plain", size: 100, name: "a.txt" }).ok).toBe(false);
     expect(validateImageFile({ type: "image/png", size: 0, name: "a.png" }).ok).toBe(false);
     expect(validateImageFile({ type: "image/png", size: MAX_IMAGE_BYTES + 1, name: "a.png" }).ok).toBe(false);
+  });
+
+  it("accepts larger source uploads up to the upload limit", () => {
+    expect(validateImageUpload({ type: "image/jpeg", size: MAX_IMAGE_BYTES + 1, name: "photo.jpg" }).ok).toBe(true);
+    expect(validateImageUpload({ type: "image/jpeg", size: MAX_UPLOAD_BYTES, name: "photo.jpg" }).ok).toBe(true);
+    const tooLarge = validateImageUpload({ type: "image/jpeg", size: MAX_UPLOAD_BYTES + 1, name: "photo.jpg" });
+    expect(tooLarge.ok).toBe(false);
+    if (!tooLarge.ok) expect(tooLarge.error).toMatch(/25 MB/);
+    expect(validateImageUpload({ type: "image/svg+xml", size: 100, name: "icon.svg" }).ok).toBe(false);
+    expect(validateImageUpload({ type: "image/gif", size: 100, name: "a.gif" }).ok).toBe(false);
+    expect(validateImageUpload({ type: "image/png", size: 0, name: "a.png" }).ok).toBe(false);
   });
 
   it("rejects invalid input before it reaches storage", async () => {
@@ -92,29 +103,6 @@ describe("image storage", () => {
 
     expect(await releaseUnusedImages([])).toBe(1);
     expect(await listImageIds()).toEqual([]);
-  });
-
-  it("migrates old base64 covers as all-or-nothing and leaves no orphan images", async () => {
-    const good = { ...baseEntry({ id: "legacy-one" }), cover: { kind: "remote" as const, url: await blobToDataUrl(pngBlob("legacy")) } };
-    const bad = { ...baseEntry({ id: "legacy-two" }), cover: { kind: "remote" as const, url: "data:image/svg+xml;base64,PHN2Zz4=" } };
-    const failed = await migrateLegacyImages([good, bad]);
-    expect(failed.moved).toBe(0);
-    expect(failed.errors).toHaveLength(1);
-    expect(failed.entries[0].cover?.kind).toBe("remote");
-    expect(await listImageIds()).toEqual([]);
-
-    const result = await migrateLegacyImages([good]);
-    expect(result.moved).toBe(1);
-    expect(result.errors).toHaveLength(0);
-    expect(result.entries[0].cover?.kind).toBe("local");
-    if (result.entries[0].cover?.kind === "local") {
-      expect(await getImage(result.entries[0].cover.assetId)).not.toBeNull();
-    }
-
-    // Running it again does not create duplicate local images.
-    const again = await migrateLegacyImages(result.entries);
-    expect(again.moved).toBe(0);
-    expect(again.errors).toHaveLength(0);
   });
 
   it("uses a separate database name for assets", async () => {

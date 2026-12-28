@@ -24,27 +24,13 @@ export function baseEntry(overrides: Partial<Entry> = {}): Entry {
 
 export class MemoryStorage {
   private data = new Map<string, string>();
-  failWrites = false;
-  failWritesWith: "quota" | "other" = "quota";
 
   getItem(key: string): string | null {
-    return this.data.has(key) ? this.data.get(key)! : null;
+    return this.data.get(key) ?? null;
   }
 
   setItem(key: string, value: string): void {
-    if (this.failWrites) {
-      if (this.failWritesWith === "quota") {
-        const error = new Error("quota");
-        error.name = "QuotaExceededError";
-        throw error;
-      }
-      throw new Error("Storage blocked");
-    }
     this.data.set(key, value);
-  }
-
-  removeItem(key: string): void {
-    this.data.delete(key);
   }
 
   keys(): string[] {

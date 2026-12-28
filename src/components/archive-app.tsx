@@ -2,9 +2,9 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
-import { ArrowRight, BarChart3, BookOpen, Layers, LayoutDashboard, Menu, ScrollText, Search, Settings2, Tv, X } from "lucide-react";
-import { getBackupReminder, initStore, useDemoStore } from "@/lib/demo-store";
-import { RouteSweep, useReduced, useReveal } from "./anime-motion";
+import { BarChart3, BookOpen, Layers, LayoutDashboard, Menu, ScrollText, Search, Settings2, Tv, X } from "lucide-react";
+import { initStore, useDemoStore } from "@/lib/demo-store";
+import { ClickPulse, RouteSweep, useReduced, useReveal } from "./anime-motion";
 import { SearchPalette } from "./search-palette";
 
 const navigation = [
@@ -24,11 +24,24 @@ export function AppFrame({ children }: { children: ReactNode }) {
   const key = pathname;
   const [menu, setMenu] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const { reduceMotion, compact, storage, entries, activity, lastBackupAt, changedSinceBackup, hydrated } = useDemoStore();
-  const backupReminder = hydrated ? getBackupReminder({ entries, activity, lastBackupAt, changedSinceBackup }) : "none";
+  const { reduceMotion, compact, theme } = useDemoStore();
   const reduced = useReduced();
 
   useEffect(() => { void initStore(); }, []);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const media = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: light)") : null;
+    const apply = () => {
+      const resolved = theme === "system" ? (media?.matches ? "light" : "dark") : theme;
+      root.dataset.theme = resolved;
+    };
+    apply();
+    if (theme === "system" && media?.addEventListener) {
+      media.addEventListener("change", apply);
+      return () => media.removeEventListener("change", apply);
+    }
+  }, [theme]);
   const pageRef = useRef<HTMLElement>(null);
   const [shown, setShown] = useState<{ key: string; node: ReactNode }>({ key, node: children });
   const [phase, setPhase] = useState<"idle" | "leaving" | "entering">("idle");
@@ -114,14 +127,10 @@ export function AppFrame({ children }: { children: ReactNode }) {
         <div className="crumb"><span className="mono">Archive</span><span className="crumb-slash">/</span><span className="mono crumb-current">{label}</span></div>
         <div className="top-actions">
           <button type="button" className="search-trigger" aria-label="Search titles and pages" aria-haspopup="dialog" onClick={() => setSearchOpen(true)}><Search size={16}/><span className="search-trigger-label">Search</span><kbd>Ctrl K</kbd></button>
-          <span className="live-pill" title="Stored on this device"><i/>Local archive</span>
+          <span className="live-pill demo-pill" title="Demo with sample data. Reloading the page resets all changes.">Demo<span className="demo-pill-site"> site</span></span>
+          <span className="live-pill" title="Changes stay in this tab until you reload. Reloading resets the demo."><i/>Saved this visit</span>
         </div>
       </header>
-      {storage.status !== "saved" && <div className={`save-banner is-${storage.status}`} role={storage.status === "save-failed" || storage.status === "corrupt" ? "alert" : "status"}>{storage.message}</div>}
-      {backupReminder !== "none" && <div className={`backup-banner is-${backupReminder}`} role="status">
-        <span>{backupReminder === "no-backup" ? "No backup exported yet. Export a backup to keep a copy of your archive." : "Your archive changed since the last backup. Export a new backup to save these changes."}</span>
-        <Link href="/settings" className="backup-banner-link">Back up now <ArrowRight size={16} strokeWidth={1.5}/></Link>
-      </div>}
       <main ref={pageRef} className={`page page-${displaySection} ${compact ? "is-compact" : ""}`}>
         <div key={displayKey} className={`page-stage${stageClass}`}>
           {displayNode}
@@ -130,5 +139,6 @@ export function AppFrame({ children }: { children: ReactNode }) {
       <footer className="site-foot"><span className="mono">Panel × Pixel — Vol. {index}</span><span className="mono">Your archive, in motion</span></footer>
     </div>
     <SearchPalette open={searchOpen} onOpenChange={setSearchOpen}/>
+    <ClickPulse/>
   </div>;
 }

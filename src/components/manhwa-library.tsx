@@ -99,7 +99,7 @@ export function ManhwaLibrary() {
                   tabIndex={open ? 0 : -1}
                   aria-label={open ? `${entry.title}, current title` : `Show ${entry.title}`}
                   aria-pressed={open}
-                  className={`webtoon-book${open ? " is-active" : ""}`}
+                  className={`webtoon-book${open ? " is-active" : ""}${distance > 2 ? " is-far" : ""}`}
                   style={style}
                   onClick={() => { if (!open) setIndex(itemIndex); }}
                 >

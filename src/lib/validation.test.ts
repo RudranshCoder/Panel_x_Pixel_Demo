@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Entry } from "@/types/library";
-import { isHttpUrl, legacyImageRefs, normalizeActivity, normalizeEntry, validateEntryInput } from "@/lib/validation";
+import { isHttpUrl, validateEntryInput } from "@/lib/validation";
 import { baseEntry } from "@/lib/test-helpers";
 
 describe("entry validation", () => {
@@ -52,52 +52,3 @@ describe("entry validation", () => {
   });
 });
 
-describe("stored data normalization", () => {
-  it("migrates legacy seasons to volumes for manga, manhwa and manhua", () => {
-    const legacy = { id: "old", title: "Old Manhwa", type: "manhwa", status: "in_progress", progress: 3, total: 20, seasons: 4, year: 2020, favorite: false, genres: ["Action"], synopsis: "", art: "city" };
-    const entry = normalizeEntry(legacy)!;
-    expect(entry.volumes).toBe(4);
-    expect(entry.seasons).toBeUndefined();
-    expect(entry.type).toBe("manhwa");
-  });
-
-  it("keeps seasons for anime", () => {
-    const entry = normalizeEntry({ ...baseEntry(), seasons: 3 })!;
-    expect(entry.seasons).toBe(3);
-    expect(entry.volumes).toBeUndefined();
-  });
-
-  it("fixes status invariants on load", () => {
-    expect(normalizeEntry(baseEntry({ status: "completed", progress: 2 }))?.progress).toBe(12);
-    expect(normalizeEntry(baseEntry({ status: "planned", progress: 2 }))?.progress).toBe(0);
-    const full = normalizeEntry(baseEntry({ status: "in_progress", progress: 12 }))!;
-    expect(full.status).toBe("completed");
-    expect(full.progress).toBe(12);
-  });
-
-  it("keeps legacy base64 covers for later migration", () => {
-    const dataUrl = "data:image/png;base64,ZmFrZS1wbmc=";
-    const entry = normalizeEntry({ ...baseEntry(), cover: dataUrl })!;
-    expect(entry.cover).toEqual({ kind: "remote", url: dataUrl });
-    expect(legacyImageRefs([entry])).toHaveLength(1);
-  });
-
-  it("omits missing cover so the catalog cover can fill it", () => {
-    const entry = normalizeEntry({ id: "x", title: "X", type: "anime", status: "planned", progress: 0, total: 1 })!;
-    expect(entry.cover).toBeUndefined();
-    expect(entry.format).toBe("TV series");
-  });
-
-  it("rejects damaged records and drops invalid activity items", () => {
-    expect(normalizeEntry({ id: "", title: "No ID", type: "anime" })).toBeNull();
-    expect(normalizeEntry({ id: "x", title: "Bad type", type: "book" })).toBeNull();
-    expect(normalizeEntry("nope")).toBeNull();
-    const activity = normalizeActivity([
-      { id: "a", entryId: "x", title: "X", type: "anime", kind: "progress", detail: "ok", at: "2026-01-01T00:00:00.000Z", undo: { progress: 2, status: "in_progress" } },
-      { id: "b", entryId: "x", title: "X", type: "anime", kind: "wrong", detail: "", at: "2026-01-01T00:00:00.000Z" },
-      null,
-    ]);
-    expect(activity).toHaveLength(1);
-    expect(activity[0].undo).toEqual({ progress: 2, status: "in_progress" });
-  });
-});

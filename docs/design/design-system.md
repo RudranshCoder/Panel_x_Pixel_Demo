@@ -41,7 +41,7 @@ Display headings use tight line height (about `.94` to `1.15`) and negative trac
 
 - Base font size is 14 px. Panels use about 24–28 px vertical padding and sit on a full-width column.
 - Desktop uses a 98 px side rail (`--side: 98px`). Small screens switch to a menu drawer and a top bar.
-- Dashboard leads with a featured title carousel, then summary counts, a short shelf, and the journal.
+- Dashboard leads with a featured title carousel that advances every 5 seconds, then summary counts, a short shelf, and the journal. It pauses on hover, keyboard focus, reduced motion, and hidden tabs.
 - Anime grid: 6 columns on desktop, 4 columns at 1180 px or less, 3 columns from 761 to 900 px, and 2 columns at 760 px or less. Other libraries use the shared responsive poster grid.
 - Manga uses a paper-gallery treatment: a shelf of standing books, a panel backdrop (uploaded panel or cover collage), and a record card.
 - Manhwa uses a neutral dark bookshelf: obsidian wall, warm grey cloth spines with light ink, a dark ledge, and the active book stepping forward.
@@ -56,18 +56,18 @@ Display headings use tight line height (about `.94` to `1.15`) and negative trac
 - Status badges: dot plus label, color-coded by status.
 - Progress: numeric value plus bar, ring, or dial. Transitions respect `prefers-reduced-motion` and the in-app Reduce motion setting.
 - Forms: labelled fields with hints, inline validation messages (`role="alert"` for errors, `role="status"` for updates), and a confirmation dialog for status changes that reset or raise progress.
-- Local Data: Settings rows show storage status and last backup time. Export and import use regular buttons; import requires confirmation with title and image counts.
-- Save banners: a top banner shows storage status when saving fails, when storage is unavailable, or when saved data cannot be read. It never replaces the archive silently.
+- Local Data: Settings rows show session status and last backup time. Export and import use regular buttons; import requires confirmation with title and image counts.
+- Themes: Dark, Light, and Match system. Light mode swaps the surface tokens to warm paper tones while keeping the ember accent.
 
 ## Imagery and fallback art
 
-Each entry has a local SVG landscape illustration (`sunset`, `winter`, `city`, `forest`, `moon`, `sea`) used when no cover is present or when an image fails to load. Remote covers are normal `http(s)` URLs. Uploaded covers and panels are stored in IndexedDB and shown through temporary object URLs that are revoked on change.
+Each entry has a cover style (`sunset`, `winter`, `city`, `forest`, `moon`, `sea`). When no cover is present, posters show the matching cover illustration from `public/art/covers/` and wide art uses the local SVG landscape scene. Remote covers are normal `http(s)` URLs. Uploaded covers and panels are stored in IndexedDB and shown through temporary object URLs that are revoked on change.
 
 ## Accessibility and responsiveness
 
 - Visible `:focus-visible` outlines in ember.
 - Dialogs have accessible titles and descriptions; forms have labels and input names.
 - Interactive controls that toggle state expose `aria-pressed` or `aria-expanded`.
-- Live regions announce messages, import status, and storage errors without moving focus.
+- Live regions announce messages and import status without moving focus.
 - Check layouts at 375, 390, 768, 1024, and 1440 px. The page must not scroll sideways at any of these widths.
 - Respect both the system reduced-motion preference and the in-app setting.

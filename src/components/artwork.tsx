@@ -2,6 +2,7 @@
 import { useEffect, useId, useState } from "react";
 import Image from "next/image";
 import type { Artwork, ArtworkRef } from "@/types/library";
+import { coverChoiceSrc } from "@/data/covers";
 import { getImage } from "@/lib/image-store";
 
 /** Loads a remote image URL or a local image from IndexedDB. Object URLs are revoked when the ref changes. */
@@ -51,6 +52,10 @@ const printByTitle: Record<string, number> = {
   "tower-of-god": 56906, "solo-leveling": 56915, noblesse: 36937, "mob-psycho-100": 56915,
   "fullmetal-alchemist-brotherhood": 56142, "death-note": 45294, "one-piece": 56906,
   "sweet-home": 55053, "the-god-of-high-school": 36521, naruto: 37282, dandadan: 56143,
+  "steins-gate": 9253, "cowboy-bebop": 1, "bocchi-the-rock": 130003, haikyuu: 20464,
+  berserk: 30002, "slam-dunk": 30051, "fullmetal-alchemist-manga": 30025, "one-punch-man": 74347,
+  "omniscient-readers-viewpoint": 119257, "the-horizon": 100568, bastard: 86964, "true-beauty": 103995,
+  "sakamoto-days": 125828, "spy-family-manga": 108556,
 };
 const widePrintByTitle: Record<string, number> = {
   "crimson-passage": 45283, "winter-archive": 36937, "neon-shore": 55053,
@@ -66,14 +71,26 @@ const widePrintByTitle: Record<string, number> = {
 };
 export type PrintSize = "small" | "medium" | "full";
 
+/* Wide AniList banners for anime titles, shown in the landscape spotlight. */
+const bannerByTitle: Record<string, number> = {
+  frieren: 154587, "jujutsu-kaisen": 113415, "vinland-saga": 101348, "solo-leveling-anime": 151807,
+  "demon-slayer": 101922, "attack-on-titan": 16498, "spy-family": 140960, "chainsaw-man": 127230,
+  "steins-gate": 9253, "cowboy-bebop": 1, "bocchi-the-rock": 130003, haikyuu: 20464,
+  "mob-psycho-100": 21507, "fullmetal-alchemist-brotherhood": 5114, "death-note": 1535,
+  "one-piece": 21, dandadan: 171018,
+};
+
 export function ArtworkScene({ art, poster = false, entryId, cover, eager = false, printSize = "medium" }: { art: Artwork; poster?: boolean; entryId?: string; cover?: ArtworkRef | null; eager?: boolean; printSize?: PrintSize }) {
   const id = useId().replace(/:/g, "");
   const { src } = useArtworkUrl(cover);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const loading = eager ? "eager" as const : undefined;
+  const banner = !poster && entryId ? bannerByTitle[entryId] : undefined;
+  if (banner) return <Image className="artwork-scene print-art" src={`/art/banner/${banner}.jpg`} alt="" width={1920} height={500} unoptimized loading={loading}/>;
   if (src && failedSrc !== src) return <Image className="artwork-scene print-art" src={src} alt="" width={600} height={900} unoptimized loading={loading} onError={() => setFailedSrc(src)}/>;
   const print = entryId ? (!poster && widePrintByTitle[entryId]) || printByTitle[entryId] : undefined;
   if (print) return <Image className="artwork-scene print-art" src={printSize === "full" ? `/art/${print}.jpg` : `/art/${printSize}/${print}.jpg`} alt="" width={600} height={625} unoptimized loading={loading}/>;
+  if (poster) return <Image className="artwork-scene print-art" src={coverChoiceSrc(art)} alt="" width={600} height={900} unoptimized loading={loading}/>;
   const [sky, light, far, mid, ink] = palettes[art];
   const prefix = `scene-${id}`;
   return <svg className="artwork-scene" viewBox={poster ? "145 0 310 440" : "0 0 600 400"} preserveAspectRatio="xMidYMid slice" role="img" aria-label={`${art} landscape illustration`}>

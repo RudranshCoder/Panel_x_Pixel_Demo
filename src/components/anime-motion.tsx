@@ -183,6 +183,33 @@ export function RouteSweep({ trigger }: { trigger: string }) {
   return <span ref={ref} className="route-sweep" aria-hidden="true"/>;
 }
 
+/* Click: a soft ember ripple blooms at the pointer on buttons, links and other clickable controls. */
+export function ClickPulse() {
+  const layer = useRef<HTMLDivElement>(null);
+  const reduced = useReduced();
+  useEffect(() => {
+    const host = layer.current;
+    if (!host) return;
+    function onClick(event: MouseEvent) {
+      if (reduced || event.button !== 0 || event.detail === 0) return;
+      const target = event.target as HTMLElement | null;
+      const control = target?.closest<HTMLElement>("button, a[href], [role='button'], [role='tab']");
+      if (!control || control.hasAttribute("disabled") || control.getAttribute("aria-disabled") === "true") return;
+      const pulse = document.createElement("span");
+      pulse.className = "click-pulse";
+      pulse.style.setProperty("--x", `${event.clientX}px`);
+      pulse.style.setProperty("--y", `${event.clientY}px`);
+      host!.appendChild(pulse);
+      const remove = () => pulse.remove();
+      pulse.addEventListener("animationend", remove, { once: true });
+      window.setTimeout(remove, 800);
+    }
+    document.addEventListener("click", onClick);
+    return () => document.removeEventListener("click", onClick);
+  }, [reduced]);
+  return <div ref={layer} className="click-pulses" aria-hidden="true"/>;
+}
+
 export function Counter({ value, decimals = 0, pad = 0, className }: { value: number; decimals?: number; pad?: number; className?: string }) {
   const ref = useRef<HTMLSpanElement>(null);
   const shown = useRef(0);

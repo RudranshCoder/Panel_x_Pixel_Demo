@@ -1,35 +1,29 @@
 "use client";
 import { useSyncExternalStore } from "react";
-import { catalogEntries, discoverEntries } from "@/data/catalog";
 import { demoEntries } from "@/data/demo";
 import type { ActivityItem, ActivityKind, ActivityUndo, Entry, Status } from "@/types/library";
 import { unit, isStatus, statusLabels } from "@/types/library";
-import { legacyImageRefs, validateEntryInput } from "@/lib/validation";
+import { validateEntryInput } from "@/lib/validation";
 import { completionIsNew, planTransition } from "@/lib/status-rules";
-import {
-  ARCHIVE_KEY, getBrowserStorage, loadArchive, parseArchiveV3, requestPersistentStorage, saveArchive,
-  serializeArchive, storageStatusMessage,
-  type ArchiveData, type MigrationOptions, type PersistentStorageStatus, type StorageLike,
-} from "@/lib/storage";
-import { migrateLegacyImages, releaseUnusedImages } from "@/lib/image-store";
+import { releaseUnusedImages } from "@/lib/image-store";
 import { applyBackup, type BackupFile } from "@/lib/backup";
 
-export type PersistenceStatus = "saved" | "memory-only" | "save-failed" | "corrupt";
-export type StorageState = { status: PersistenceStatus; message: string; lastSavedAt: string | null };
-export type SaveResult = { ok: boolean; status: PersistenceStatus; error?: string; savedAt?: string };
+export const THEME_KEY = "panel-pixel-theme";
 
-export type PersistentStorageState = PersistentStorageStatus | "unknown";
+export type SaveResult = { ok: true } | { ok: false; error: string };
+
+export type ThemePreference = "dark" | "light" | "system";
 
 export type DemoState = {
   entries: Entry[];
   activity: ActivityItem[];
   compact: boolean;
   reduceMotion: boolean;
+  theme: ThemePreference;
   lastBackupAt: string | null;
   changedSinceBackup: boolean;
-  persistentStorage: PersistentStorageState;
   hydrated: boolean;
-  storage: StorageState;
+  lastSavedAt: string | null;
 };
 
 const seedActivity: ActivityItem[] = [
@@ -41,19 +35,14 @@ const seedActivity: ActivityItem[] = [
   { id: "seed-6", entryId: "solo-leveling", title: "Solo Leveling", type: "manhwa", kind: "added", detail: "Added to library", at: "2026-12-10T15:00:00.000Z" },
 ];
 
-const initialStorage: StorageState = { status: "saved", message: storageStatusMessage("saved"), lastSavedAt: null };
 const initial: DemoState = {
-  entries: demoEntries, activity: seedActivity, compact: false, reduceMotion: false,
-  lastBackupAt: null, changedSinceBackup: false, persistentStorage: "unknown", hydrated: false, storage: initialStorage,
+  entries: demoEntries, activity: seedActivity, compact: false, reduceMotion: false, theme: "dark",
+  lastBackupAt: null, changedSinceBackup: false, hydrated: false, lastSavedAt: null,
 };
 
 let snapshot: DemoState = initial;
 let initialized = false;
-let corrupted = false;
-let storage: StorageLike | null = null;
 let hydratePromise: Promise<void> | null = null;
-let lastSyncedRaw: string | null = null;
-let storageListenerAttached = false;
 const listeners = new Set<() => void>();
 
 function subscribe(listener: () => void) {
@@ -66,24 +55,6 @@ function getServerSnapshot() { return initial; }
 
 export function useDemoStore() { return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot); }
 
-function migrationOptions(): MigrationOptions {
-  const knownCovers = new Map<string, string>();
-  for (const entry of [...catalogEntries, ...discoverEntries]) {
-    if (entry.cover && entry.cover.kind === "remote") knownCovers.set(entry.id, entry.cover.url);
-  }
-  return { knownCovers, demoEntries, fallbackYear: new Date().getFullYear() };
-}
-
-function buildArchive(state: DemoState): ArchiveData {
-  return {
-    entries: state.entries,
-    activity: state.activity,
-    preferences: { compact: state.compact, reduceMotion: state.reduceMotion },
-    lastBackupAt: state.lastBackupAt,
-    changedSinceBackup: state.changedSinceBackup,
-  };
-}
-
 export type BackupReminder = "none" | "no-backup" | "changed";
 
 /** Tells whether the archive needs a backup export. */
@@ -93,248 +64,54 @@ export function getBackupReminder(state: Pick<DemoState, "entries" | "activity" 
   return state.changedSinceBackup ? "changed" : "none";
 }
 
-function withStorage(state: DemoState, result: SaveResult, savedAt?: string): DemoState {
-  const status: PersistenceStatus = result.ok ? "saved" : (result.status === "corrupt" ? "corrupt" : result.status);
-  const message = result.ok
-    ? storageStatusMessage("saved")
-    : result.error || storageStatusMessage(status);
-  return {
-    ...state,
-    storage: {
-      status,
-      message,
-      lastSavedAt: result.ok ? (savedAt ?? new Date().toISOString()) : state.storage.lastSavedAt,
-    },
-  };
-}
-
-function persist(state: DemoState, allowOverwrite = false): SaveResult {
-  if (corrupted && !allowOverwrite) {
-    return { ok: false, status: "corrupt", error: snapshot.storage.message };
-  }
-  if (!storage) {
-    return { ok: false, status: "memory-only", error: "Browser storage is unavailable. Changes stay in this tab only." };
-  }
-  const archive = buildArchive(state);
-  const result = saveArchive(storage, archive);
-  if (!result.ok) return { ok: false, status: "save-failed", error: result.error };
-  lastSyncedRaw = serializeArchive(archive);
-  return { ok: true, status: "saved", savedAt: result.savedAt };
-}
-
-function commit(next: DemoState, result: SaveResult, notifyNow = true): SaveResult {
-  snapshot = withStorage(next, result, result.savedAt);
-  if (notifyNow) notify();
-  if (result.ok) void releaseUnusedImages(snapshot.entries).catch(() => undefined);
-  return result;
-}
-
-function applyArchiveRaw(raw: string): boolean {
-  if (!storage || !initialized || corrupted) return false;
-  if (raw === lastSyncedRaw) return false;
-  const outcome = parseArchiveV3(raw, migrationOptions().fallbackYear);
-  if (outcome.status !== "ok") return false;
-  lastSyncedRaw = raw;
-  const data = outcome.data;
-  snapshot = {
-    ...snapshot,
-    entries: data.entries,
-    activity: data.activity,
-    compact: data.preferences.compact,
-    reduceMotion: data.preferences.reduceMotion,
-    lastBackupAt: data.lastBackupAt,
-    changedSinceBackup: data.changedSinceBackup ?? false,
-  };
-  notify();
-  void releaseUnusedImages(snapshot.entries).catch(() => undefined);
-  return true;
-}
-
-/** Reads the newest saved copy when another tab changed it. */
-function refreshFromStorage(): boolean {
-  if (!storage || !initialized || corrupted) return false;
-  let raw: string | null;
+/** Only the theme choice is kept in browser storage. Titles and progress are never saved there. */
+function readStoredTheme(): ThemePreference {
   try {
-    raw = storage.getItem(ARCHIVE_KEY);
-  } catch {
-    return false;
-  }
-  if (raw === null) return false;
-  return applyArchiveRaw(raw);
+    const stored = typeof window !== "undefined" ? window.localStorage.getItem(THEME_KEY) : null;
+    if (stored === "dark" || stored === "light" || stored === "system") return stored;
+  } catch { /* Browser storage can be blocked. */ }
+  return "dark";
 }
 
-/** Applies archive text saved by another open tab. Returns true when this tab changed. */
-export function syncFromOtherTab(key: string | null, newValue: string | null): boolean {
-  if (key !== ARCHIVE_KEY || newValue === null) return false;
-  return applyArchiveRaw(newValue);
+function saveStoredTheme(theme: ThemePreference) {
+  try {
+    if (typeof window !== "undefined") window.localStorage.setItem(THEME_KEY, theme);
+  } catch { /* Browser storage can be blocked. */ }
 }
 
-function handleStorageEvent(event: StorageEvent) {
-  syncFromOtherTab(event.key, event.newValue);
-}
-
-function attachStorageListener() {
-  if (storageListenerAttached) return;
-  if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
-  window.addEventListener("storage", handleStorageEvent);
-  storageListenerAttached = true;
+function commit(next: DemoState, notifyNow = true): SaveResult {
+  if (next.theme !== snapshot.theme) saveStoredTheme(next.theme);
+  snapshot = { ...next, lastSavedAt: new Date().toISOString() };
+  if (notifyNow) notify();
+  void releaseUnusedImages(snapshot.entries).catch(() => undefined);
+  return { ok: true };
 }
 
 async function hydrate(): Promise<void> {
-  const browserStorage = getBrowserStorage();
-  if (!browserStorage) {
-    initialized = true;
-    snapshot = {
-      ...initial,
-      entries: demoEntries,
-      activity: seedActivity,
-      hydrated: true,
-      storage: {
-        status: "memory-only",
-        message: "Browser storage is unavailable. Changes stay in this tab only.",
-        lastSavedAt: null,
-      },
-    };
-    notify();
-    return;
-  }
-  storage = browserStorage;
-  attachStorageListener();
-  const outcome = loadArchive(storage, migrationOptions());
-  if (outcome.status === "error") {
-    corrupted = true;
-    initialized = true;
-    snapshot = {
-      ...initial,
-      entries: [],
-      activity: [],
-      hydrated: true,
-      storage: { status: "corrupt", message: outcome.error, lastSavedAt: null },
-    };
-    notify();
-    return;
-  }
-  if (outcome.status === "empty") {
-    initialized = true;
-    snapshot = { ...initial, entries: demoEntries, activity: seedActivity, hydrated: true, storage: { ...initialStorage } };
-    notify();
-    return;
-  }
-
-  const data = outcome.data;
   initialized = true;
-  try {
-    lastSyncedRaw = storage.getItem(ARCHIVE_KEY);
-  } catch {
-    lastSyncedRaw = null;
-  }
-  snapshot = {
-    ...snapshot,
-    entries: data.entries,
-    activity: data.activity,
-    compact: data.preferences.compact,
-    reduceMotion: data.preferences.reduceMotion,
-    lastBackupAt: data.lastBackupAt,
-    changedSinceBackup: data.changedSinceBackup ?? false,
-    hydrated: true,
-    storage: { ...initialStorage },
-  };
+  snapshot = { ...initial, entries: demoEntries, activity: seedActivity, theme: readStoredTheme(), hydrated: true };
   notify();
-
-  const legacy = legacyImageRefs(snapshot.entries);
-  let migrated = false;
-  if (legacy.length) {
-    let migration: Awaited<ReturnType<typeof migrateLegacyImages>>;
-    try {
-      migration = await migrateLegacyImages(snapshot.entries);
-    } catch (error) {
-      migration = { entries: snapshot.entries, moved: 0, errors: [error instanceof Error ? error.message : "Image storage failed."] };
-    }
-    if (migration.moved > 0) {
-      snapshot = { ...snapshot, entries: migration.entries };
-      migrated = true;
-      notify();
-    }
-    if (migration.errors.length) {
-      snapshot = {
-        ...snapshot,
-        storage: {
-          status: "save-failed",
-          message: `Some old images could not be moved to local image storage. ${migration.errors[0]} The original saved archive was not changed.`,
-          lastSavedAt: null,
-        },
-      };
-      notify();
-      return;
-    }
-  }
-
-  if (outcome.source === "legacy" || migrated) {
-    const result = persist(snapshot);
-    if (!result.ok) {
-      snapshot = withStorage(snapshot, result);
-      notify();
-      return;
-    }
-    snapshot = withStorage(snapshot, result, result.savedAt);
-    notify();
-    void releaseUnusedImages(snapshot.entries).catch(() => undefined);
-  }
+  // Remove images left from an earlier visit so the demo starts clean.
+  void releaseUnusedImages(snapshot.entries).catch(() => undefined);
 }
 
 export function initStore(): Promise<void> {
-  if (!hydratePromise) hydratePromise = hydrate().catch(error => {
-    const message = error instanceof Error ? error.message : "The archive could not be loaded.";
-    corrupted = true;
-    initialized = true;
-    snapshot = {
-      ...initial,
-      entries: [],
-      activity: [],
-      hydrated: true,
-      storage: { status: "corrupt", message, lastSavedAt: null },
-    };
-    notify();
-  }).then(async () => {
-    const persistentStorage = await requestPersistentStorage();
-    snapshot = { ...snapshot, persistentStorage };
-    notify();
-  });
+  if (!hydratePromise) hydratePromise = hydrate();
   return hydratePromise;
 }
 
 export function updateDemo(update: (state: DemoState) => DemoState): SaveResult {
-  if (!initialized) {
-    return { ok: false, status: "memory-only", error: "The archive is still loading. Try again in a moment." };
-  }
-  refreshFromStorage();
+  if (!initialized) return { ok: false, error: "The demo is still loading. Try again in a moment." };
   const next = update(snapshot);
   const dataChanged = next.entries !== snapshot.entries || next.activity !== snapshot.activity;
   const stamped = dataChanged ? { ...next, changedSinceBackup: true } : next;
-  const result = persist(stamped);
-  return commit(stamped, result);
+  return commit(stamped);
 }
 
 export function resetDemo(): SaveResult {
-  if (!initialized) {
-    return { ok: false, status: "memory-only", error: "The archive is still loading. Try again in a moment." };
-  }
-  const next: DemoState = {
-    ...initial,
-    entries: [...demoEntries],
-    activity: [...seedActivity],
-    compact: false,
-    reduceMotion: false,
-    lastBackupAt: null,
-    changedSinceBackup: true,
-    persistentStorage: snapshot.persistentStorage,
-    hydrated: true,
-  };
-  const wasCorrupted = corrupted;
-  corrupted = false;
-  const result = persist(next);
-  if (!result.ok && wasCorrupted) corrupted = true;
-  return commit(next, result);
+  if (!initialized) return { ok: false, error: "The demo is still loading. Try again in a moment." };
+  const next: DemoState = { ...initial, entries: [...demoEntries], activity: [...seedActivity], hydrated: true };
+  return commit(next);
 }
 
 export function newActivity(entry: Pick<Entry, "id" | "title" | "type">, kind: ActivityKind, detail: string, undo?: ActivityUndo): ActivityItem {
@@ -367,11 +144,10 @@ export function undoActivity(activityId: string): SaveResult {
   });
 }
 
-export type ChangeResult = { ok: true; save: SaveResult } | { ok: false; error: string };
+export type ChangeResult = { ok: true } | { ok: false; error: string };
 
 /** Applies validated entry changes, shared status rules, and one journal item. */
 export function changeEntry(id: string, changes: Partial<Entry>, options: { confirmed?: boolean } = {}): ChangeResult {
-  refreshFromStorage();
   const current = snapshot;
   const previous = current.entries.find(entry => entry.id === id);
   if (!previous) return { ok: false, error: "This title is no longer in your archive." };
@@ -403,7 +179,7 @@ export function changeEntry(id: string, changes: Partial<Entry>, options: { conf
     result = pushActivity(result, newActivity(next, "status", `Status changed to ${statusLabels[next.status]}`, undo));
   }
   const save = updateDemo(() => result);
-  return { ok: true, save };
+  return save.ok ? { ok: true } : { ok: false, error: save.error };
 }
 
 export function markBackup(): SaveResult {
@@ -413,7 +189,6 @@ export function markBackup(): SaveResult {
 
 export function restoreBackup(backup: BackupFile): Promise<{ ok: true; imageCount: number } | { ok: false; error: string }> {
   return applyBackup(backup, payload => {
-    if (!storage) return { ok: false, error: "Browser storage is unavailable, so the backup cannot be saved." };
     const next: DemoState = {
       ...snapshot,
       entries: payload.entries,
@@ -424,10 +199,7 @@ export function restoreBackup(backup: BackupFile): Promise<{ ok: true; imageCoun
       changedSinceBackup: false,
       hydrated: true,
     };
-    const result = persist(next, true);
-    if (!result.ok) return { ok: false, error: result.error || "Could not save the imported archive." };
-    corrupted = false;
-    snapshot = withStorage(next, result, result.savedAt);
+    snapshot = { ...next, lastSavedAt: new Date().toISOString() };
     notify();
     return { ok: true };
   }).then(result => result.ok
@@ -441,10 +213,6 @@ export function getStoreState(): DemoState { return snapshot; }
 export function resetStoreForTests(): void {
   snapshot = initial;
   initialized = false;
-  corrupted = false;
-  storage = null;
   hydratePromise = null;
-  lastSyncedRaw = null;
-  storageListenerAttached = false;
   listeners.clear();
 }

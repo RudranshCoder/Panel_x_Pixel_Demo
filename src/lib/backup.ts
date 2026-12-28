@@ -1,6 +1,5 @@
-import type { ActivityItem, ArtworkRef, Entry } from "@/types/library";
-import type { Preferences } from "@/lib/storage";
-import { ENTRY_LIMITS, isLegacyImageDataUrl, normalizeActivityItem, validateEntryInput, type ValidationResult } from "@/lib/validation";
+import type { ActivityItem, Entry, Preferences } from "@/types/library";
+import { ENTRY_LIMITS, normalizeActivityItem, validateEntryInput, type ValidationResult } from "@/lib/validation";
 import {
   ALLOWED_IMAGE_TYPES, MAX_IMAGE_BYTES, blobToDataUrl, dataUrlToBlob, deleteImages, getImage,
   putImageBlob, releaseUnusedImages, validateImageFile,
@@ -33,11 +32,6 @@ export type BackupSource = {
   reduceMotion: boolean;
 };
 
-function newId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
-  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-}
-
 /** Builds a portable JSON backup. Local images are included as data URLs. */
 export async function createBackup(source: BackupSource): Promise<BackupFile> {
   const assets = new Map<string, BackupAsset>();
@@ -45,26 +39,17 @@ export async function createBackup(source: BackupSource): Promise<BackupFile> {
 
   for (const entry of entries) {
     for (const field of ["cover", "panel"] as const) {
-      const ref: ArtworkRef | null | undefined = entry[field];
-      if (!ref) continue;
-      if (ref.kind === "local") {
-        let stored;
-        try { stored = await getImage(ref.assetId); } catch {
-          throw new Error(`The ${field} image for "${entry.title}" could not be read from this browser. Replace or remove it before you export.`);
-        }
-        if (!stored) {
-          throw new Error(`The ${field} image for "${entry.title}" is missing from this browser. Replace or remove it before you export.`);
-        }
-        if (!assets.has(ref.assetId)) {
-          assets.set(ref.assetId, { id: ref.assetId, type: stored.type, name: stored.name, dataUrl: await blobToDataUrl(stored.blob) });
-        }
-      } else if (ref.url.startsWith("data:")) {
-        if (!isLegacyImageDataUrl(ref.url)) throw new Error(`The old ${field} image for "${entry.title}" is not a supported image. Replace or remove it before you export.`);
-        const blob = dataUrlToBlob(ref.url);
-        if (!blob) throw new Error(`The old ${field} image for "${entry.title}" could not be read. Replace or remove it before you export.`);
-        const assetId = newId();
-        assets.set(assetId, { id: assetId, type: blob.type, name: `${entry.id}-${field}`, dataUrl: await blobToDataUrl(blob) });
-        entry[field] = { kind: "local", assetId };
+      const ref = entry[field];
+      if (ref?.kind !== "local") continue;
+      let stored;
+      try { stored = await getImage(ref.assetId); } catch {
+        throw new Error(`The ${field} image for "${entry.title}" could not be read from this browser. Replace or remove it before you export.`);
+      }
+      if (!stored) {
+        throw new Error(`The ${field} image for "${entry.title}" is missing from this browser. Replace or remove it before you export.`);
+      }
+      if (!assets.has(ref.assetId)) {
+        assets.set(ref.assetId, { id: ref.assetId, type: stored.type, name: stored.name, dataUrl: await blobToDataUrl(stored.blob) });
       }
     }
   }

@@ -2,7 +2,7 @@
 
 ### The stories you watch. The worlds you read.
 
-A personal, local-first archive for anime, manga, manhwa, and manhua. Track progress, keep notes and ratings, arrange your shelves, and back up your collection as a JSON file.
+A demo of a personal, local-first archive for anime, manga, manhwa, and manhua. Visitors can track progress, keep notes and ratings, arrange shelves, and export or import a JSON backup. The site loads sample titles and keeps changes only for the current visit, so a reload resets the demo.
 
 ## 01 — What it does
 
@@ -14,23 +14,22 @@ A personal, local-first archive for anime, manga, manhwa, and manhua. Track prog
 | Progress tracking | Update progress with status rules. Completed, planned, on-hold, and dropped states stay consistent. |
 | Journal | Keeps every progress, status, completed, and added event, shown in pages of six. You can undo the last progress or status change. |
 | Statistics | Shows counts by medium and status, plus your score distribution. |
-| Settings | Display preferences, Local Data status, backup export and import, and archive reset. |
+| Settings | Theme (dark, light, or match system), display preferences, demo data status, backup export and import, and demo data reset. |
 | Metadata lookup | Looks up a title on AniList by title and media type. Falls back to the bundled local catalog when AniList is unreachable. |
 
-## 02 — Local-first data
+## 02 — Demo data
 
-- Your archive lives in this browser on this device. There is no account, server database, or cloud sync.
-- Titles, journal, and preferences are saved in `localStorage` under the versioned key `panel-pixel-archive-v3`.
-- Uploaded cover and panel images are saved in IndexedDB under the `panel-pixel-assets` database. Images larger than 2000 px on the long edge are scaled down to 2000 px before saving, which keeps backups smaller.
-- Older data at `panel-pixel-demo-v2` is converted on first load. The old saved copy is kept.
-- Clearing browser data, using a different browser, or moving to another device can lose the archive. Export a backup to keep a copy.
-- The app asks the browser for persistent storage and shows its status in **Settings → Local Data**.
-- A reminder banner appears when no backup exists or when the archive changed since the last backup.
-- Changes saved in another open tab are loaded into this tab, and each save starts from the newest saved copy so tabs do not overwrite each other.
+- This is a demo site. It starts with sample titles and journal entries, and anyone can add any title and change progress, notes, or settings. Changes live in memory for the current page visit. There is no account, server database, or cloud sync.
+- Visitors who add a title get a cover by default: the app looks up the AniList cover when it can, and otherwise uses one of six built-in cover styles that the visitor can pick in the Add title dialog.
+- Reloading the page resets the demo to the sample titles. The only value kept in `localStorage` is the theme choice (`panel-pixel-theme`).
+- Uploaded cover and panel images are stored in IndexedDB under the `panel-pixel-assets` database for the visit and removed after reload. Files up to 25 MB are accepted. Images larger than 2000 px on the long edge are scaled down to 2000 px before saving, and stored images stay under 2 MB.
+- **Settings → Demo data** has backup export, backup import, and **Reset demo data** for the current visit.
+- Backup status stays in **Settings → Demo data**.
+- **Settings → Appearance** switches between Dark, Light, and Match system. The theme choice is kept after reload. Reset demo data returns the theme to Dark.
 
 ### Backup and restore
 
-1. Open **Settings → Local Data**.
+1. Open **Settings → Demo data**.
 2. Select **Export backup**. The app downloads a JSON file with your titles, journal, preferences, and local images.
 3. To restore, select **Import backup**, choose the JSON file, check the confirmation (title and image counts), and select **Import and replace**.
 4. Import checks the file and images first. If anything fails, the current archive is not changed.
@@ -73,13 +72,13 @@ npm test         # run the Vitest suite
 
 ## 05 — Metadata lookup
 
-When you select **Fetch reference** in the Add Title dialog or the title editor, the app sends your title and the selected media type to `/api/reference`. That route asks AniList for matching data. If AniList does not respond, the route searches the bundled `src/data/catalog.ts` entries for the same media type only. Lookup results fill the form but never save automatically; review and edit the fields before you save.
+When you select **Fetch reference** in the Add Title dialog or the title editor, the app sends your title and the selected media type to `/api/reference`. Adding a title with no cover also asks for its AniList cover. That route asks AniList for matching data. If AniList does not respond, the route searches the bundled `src/data/catalog.ts` entries for the same media type only. Lookup results fill the form but never save automatically; review and edit the fields before you save.
 
 AniList does not provide all fields. Missing counts stay empty, and volume counts are never used as chapter totals.
 
 ## 06 — Artwork
 
-Landscape fallback illustrations are local SVG scenes in the app. Cover images come from AniList's image service, and the bundled catalog uses AniList cover links. See [docs/design/artwork-credits.md](docs/design/artwork-credits.md) for credits.
+Landscape fallback illustrations are local SVG scenes in the app. Cover images come from AniList's image service, and the bundled catalog uses AniList cover links with local copies in `public/art/` as a fallback. See [docs/design/artwork-credits.md](docs/design/artwork-credits.md) for credits.
 
 ## 07 — Documentation
 
@@ -89,14 +88,14 @@ Landscape fallback illustrations are local SVG scenes in the app. Cover images c
 
 ## 08 — Roadmap
 
-- [x] Local-first archive with versioned storage
-- [x] IndexedDB image storage and image cleanup
+- [x] Demo archive with in-memory session data and a demo tag
+- [x] Temporary IndexedDB image storage and image cleanup
 - [x] JSON backup export and import
 - [x] Status and progress rules
 - [x] AniList lookup with type-safe local fallback
 - [x] Responsive layouts and reduced-motion support
-- [x] Automated tests for data and storage
-- [ ] Cloud sync (not planned; the archive is local-first)
+- [x] Automated tests for data, backups, and images
+- [ ] Cloud sync (not planned; the demo is browser-only)
 - [ ] Additional metadata providers
 
 ## 09 — Author

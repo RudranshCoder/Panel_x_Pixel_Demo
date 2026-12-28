@@ -1,8 +1,8 @@
 "use client";
 import Link from "next/link";
-import { useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Heart, Plus, RotateCcw, Search, SlidersHorizontal, Star } from "lucide-react";
-import { getBackupReminder, markBackup, resetDemo, restoreBackup, undoActivity, updateDemo, useDemoStore } from "@/lib/demo-store";
+import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, Heart, Monitor, Moon, Plus, RotateCcw, Search, SlidersHorizontal, Star, Sun } from "lucide-react";
+import { getBackupReminder, markBackup, resetDemo, restoreBackup, undoActivity, updateDemo, useDemoStore, type ThemePreference } from "@/lib/demo-store";
 import { LARGE_EXPORT_BYTES, LARGE_IMPORT_BYTES, MAX_IMPORT_FILE_BYTES, createBackup, validateBackup, type BackupFile } from "@/lib/backup";
 import type { ActivityItem, Entry, MediaType, Status } from "@/types/library";
 import { statusLabels, unit } from "@/types/library";
@@ -12,7 +12,7 @@ import { EntryEditor } from "./entry-editor";
 import { ManualAddDialog } from "./manual-add";
 import { changeEntry, EmptyState, MediaGrid, ProgressDialog, StatusBadge } from "./media";
 import { MangaGallery } from "./manga-gallery";
-import { Counter, DonutChart, ProgressDial, Rail, Ring, WordSwap, useStagger } from "./anime-motion";
+import { Counter, DonutChart, ProgressDial, Rail, Ring, WordSwap, useReduced, useStagger } from "./anime-motion";
 
 const statuses: Status[] = ["planned", "in_progress", "completed", "on_hold", "dropped"];
 
@@ -40,6 +40,7 @@ function activityDate(iso: string) {
 }
 
 const JOURNAL_PAGE_SIZE = 6;
+const HERO_ADVANCE_MS = 5000;
 
 function ActivityTimeline({ entries, activity }: { entries: Entry[]; activity: ActivityItem[] }) {
   const [progressId, setProgressId] = useState<string | null>(null);
@@ -86,8 +87,11 @@ export function Dashboard() {
   const [activeIndex, setActiveIndex] = useState(() => Math.max(0, entries.findIndex(entry => entry.type === "anime" && entry.status === "in_progress")));
   const [progressOpen, setProgressOpen] = useState(false);
   const [dragX, setDragX] = useState(0);
+  const [hovered, setHovered] = useState(false);
+  const [focusPaused, setFocusPaused] = useState(false);
   const dragStart = useRef<{ x: number; id: number } | null>(null);
   const dragged = useRef(false);
+  const reduced = useReduced();
   const activePos = entries.length ? activeIndex % entries.length : 0;
   const active = entries[activePos];
   function move(direction: number) {
@@ -129,6 +133,22 @@ export function Dashboard() {
     setDragX(0);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   }
+  const autoPaused = hovered || focusPaused || reduced;
+  useEffect(() => {
+    if (!entries.length || autoPaused) return;
+    let timer = 0;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      if (document.hidden) return;
+      timer = window.setTimeout(() => setActiveIndex((activePos + 1) % entries.length), HERO_ADVANCE_MS);
+    };
+    schedule();
+    document.addEventListener("visibilitychange", schedule);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", schedule);
+    };
+  }, [activePos, entries.length, autoPaused]);
   if (!active) return <>
     <header className="page-head" data-reveal>
       <div><p className="eyebrow"><i/>Personal archive — {new Date().getFullYear()}</p><h1 className="display">Your watch and read archive</h1></div>
@@ -144,6 +164,7 @@ export function Dashboard() {
       <div><p className="eyebrow"><i/>Personal archive — {new Date().getFullYear()}</p><h1 className="display">Your watch and read archive</h1></div>
       <div className="head-side"><p className="lede">What you are watching and reading, and how far you are</p></div>
     </header>
+    <p className="demo-note" role="note" data-reveal>This is a demo with sample titles. Anyone can add titles and edit them for this visit. Reloading the page resets the demo.</p>
     <article className="hero" data-reveal>
       <div className="hero-copy">
         <p className="eyebrow accent"><i/>{nowLabel}</p>
@@ -159,7 +180,7 @@ export function Dashboard() {
         </div>
         <div className="actions"><Button variant="primary" onClick={() => setProgressOpen(true)}><Plus size={16} strokeWidth={1.5}/> Update progress</Button><Link className="button button-outline" href={`/title/${active.id}`}>View details <ArrowRight size={16} strokeWidth={1.5}/></Link></div>
       </div>
-      <div className="hero-fan" role="group" aria-roledescription="carousel" aria-label="Featured titles" tabIndex={0} onKeyDown={event => { if (event.key === "ArrowLeft") { event.preventDefault(); move(-1); } if (event.key === "ArrowRight") { event.preventDefault(); move(1); } }}>
+      <div className="hero-fan" role="group" aria-roledescription="carousel" aria-label="Featured titles" tabIndex={0} onKeyDown={event => { if (event.key === "ArrowLeft") { event.preventDefault(); move(-1); } if (event.key === "ArrowRight") { event.preventDefault(); move(1); } }} onPointerEnter={event => { if (event.pointerType === "mouse") setHovered(true); }} onPointerLeave={event => { if (event.pointerType === "mouse") setHovered(false); }} onFocusCapture={event => { if (event.target instanceof HTMLElement && event.target.matches(":focus-visible")) setFocusPaused(true); }} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusPaused(false); }}>
         <div className="hero-deck">
           <div className={`hero-stage${dragX ? " is-dragging" : ""}`} style={{ "--drag": `${dragX}px` } as React.CSSProperties} onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={cancelDrag} onDragStart={event => event.preventDefault()}>
             {entries.map((entry, index) => {
@@ -373,47 +394,32 @@ function formatDateTime(iso: string | null) {
   return date.toLocaleString();
 }
 
-function storageStatusLabel(status: string) {
-  if (status === "saved") return "Saved on this device";
-  if (status === "memory-only") return "Memory only";
-  if (status === "corrupt") return "Saved data could not be read";
-  return "Save failed";
-}
-
-function persistenceLabel(status: string) {
-  if (status === "granted") return "On";
-  if (status === "denied") return "Not granted";
-  if (status === "unsupported") return "Not supported";
-  return "Checking…";
-}
-
-function persistenceHint(status: string) {
-  if (status === "granted") return "The browser keeps this archive on this device unless you clear site data.";
-  if (status === "denied") return "The browser may remove this archive if space runs low. Export a backup to keep a safe copy.";
-  if (status === "unsupported") return "This browser cannot pin the archive on this device. Export a backup to keep a safe copy.";
-  return "Asking the browser to keep this archive on this device.";
-}
-
 function reminderHint(reminder: string) {
-  if (reminder === "no-backup") return "No backup exported yet. Export one to keep a copy of your archive.";
+  if (reminder === "no-backup") return "No backup exported yet. Export one to keep a copy of this demo session.";
   if (reminder === "changed") return "Changed since the last backup. Export a new backup to include recent changes.";
   return "Backups include titles, the journal, preferences, and local images.";
 }
 
+const themeOptions: { value: ThemePreference; label: string; hint: string; Icon: typeof Sun }[] = [
+  { value: "dark", label: "Dark", hint: "Obsidian surfaces with warm ivory text.", Icon: Moon },
+  { value: "light", label: "Light", hint: "Warm paper surfaces with dark ink text.", Icon: Sun },
+  { value: "system", label: "Match system", hint: "Follows your device light or dark setting.", Icon: Monitor },
+];
+
 export function SettingsView() {
-  const { compact, reduceMotion, storage, lastBackupAt, changedSinceBackup, persistentStorage, entries, activity } = useDemoStore();
+  const { compact, reduceMotion, theme, lastBackupAt, changedSinceBackup, entries, activity, lastSavedAt } = useDemoStore();
   const [resetOpen, setResetOpen] = useState(false);
   const [message, setMessage] = useState<{ kind: "info" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState<"export" | "import" | null>(null);
   const [pendingImport, setPendingImport] = useState<{ backup: BackupFile; titles: number; images: number; sizeMB: number } | null>(null);
   const [importError, setImportError] = useState("");
 
-  const lastSaved = formatDateTime(storage.lastSavedAt);
+  const lastSaved = formatDateTime(lastSavedAt);
   const lastBackup = formatDateTime(lastBackupAt);
   const backupReminder = getBackupReminder({ entries, activity, lastBackupAt, changedSinceBackup });
+  const activeTheme = themeOptions.find(option => option.value === theme) ?? themeOptions[0];
 
   async function exportArchive() {
-    if (storage.status === "corrupt") return;
     setBusy("export");
     setMessage(null);
     try {
@@ -434,7 +440,7 @@ export function SettingsView() {
       const saved = markBackup();
       const base = `Backup downloaded (${entries.length} ${entries.length === 1 ? "title" : "titles"}, ${sizeMB.toFixed(1)} MB).`;
       if (!saved.ok) {
-        setMessage({ kind: "error", text: `${base} The backup time could not be saved: ${saved.error ?? "Save failed."}` });
+        setMessage({ kind: "error", text: `${base} The backup time could not be saved: ${saved.error}` });
       } else if (bytes > LARGE_EXPORT_BYTES) {
         setMessage({ kind: "info", text: `${base} The file is large because it includes local images.` });
       } else {
@@ -504,33 +510,36 @@ export function SettingsView() {
   function handleReset() {
     const result = resetDemo();
     setResetOpen(false);
-    if (result.ok) setMessage({ kind: "info", text: "Local archive reset." });
-    else setMessage({ kind: "error", text: `Reset in this tab only. ${result.error ?? "The archive could not be saved."}` });
+    if (result.ok) setMessage({ kind: "info", text: "Demo data reset." });
+    else setMessage({ kind: "error", text: `Reset in this tab only. ${result.error}` });
   }
 
   return <>
     <header className="page-head" data-reveal>
-      <div><p className="eyebrow"><i/>Settings — Local archive</p><h1 className="display">Tune the room</h1></div>
-      <div className="head-side"><p className="lede">Adjust how the archive feels, manage local data, and keep backups</p></div>
+      <div><p className="eyebrow"><i/>Settings — Demo</p><h1 className="display">Tune the room</h1></div>
+      <div className="head-side"><p className="lede">Pick a look, manage demo data, and keep backups</p></div>
     </header>
+    <section className="panel" data-reveal>
+      <h2>Appearance</h2>
+      <p>Choose a light or dark look. The change applies at once and is kept after reload.</p>
+      <div className="theme-options" role="group" aria-label="Color theme">
+        {themeOptions.map(({ value, label, Icon }) => <button key={value} type="button" className={`theme-option${theme === value ? " is-selected" : ""}`} aria-pressed={theme === value} onClick={() => updateDemo(state => ({ ...state, theme: value }))}><Icon size={16} strokeWidth={1.5}/><span>{label}</span></button>)}
+      </div>
+      <p className="field-hint">{activeTheme.hint}</p>
+    </section>
     <section className="panel" data-reveal>
       <h2>Display preferences</h2>
       <label className="setting-row"><span>Compact library spacing<small>Show more titles in each row.</small></span><input type="checkbox" className="toggle" checked={compact} onChange={event => updateDemo(state => ({ ...state, compact: event.target.checked }))}/></label>
       <label className="setting-row"><span>Reduce motion<small>Turn off animated transitions.</small></span><input type="checkbox" className="toggle" checked={reduceMotion} onChange={event => updateDemo(state => ({ ...state, reduceMotion: event.target.checked }))}/></label>
     </section>
     <section className="panel" data-reveal>
-      <h2>Local Data</h2>
-      <p>Your archive stays in this browser on this device. It is not synced to an account or the cloud. If you clear browser data or move to another device, the archive can be lost. Export a backup to keep a copy.</p>
+      <h2>Demo data</h2>
+      <p>This is a demo. Anyone can add titles, change progress, and edit notes. Changes to titles and progress stay in this tab only, and reloading the page restores the sample titles. Your theme choice is kept after reload. Export a backup to keep a copy of this session, or import a backup to load titles now.</p>
       <div className="data-rows">
         <div className="data-row">
-          <span>Storage status</span>
-          <strong>{storageStatusLabel(storage.status)}</strong>
-          <small>{storage.status === "saved" ? (lastSaved ? `Last saved ${lastSaved}.` : "Changes save automatically in this browser.") : storage.message}</small>
-        </div>
-        <div className="data-row">
-          <span>Persistent storage</span>
-          <strong>{persistenceLabel(persistentStorage)}</strong>
-          <small>{persistenceHint(persistentStorage)}</small>
+          <span>Session status</span>
+          <strong>Saved until reload</strong>
+          <small>{lastSaved ? `Last change ${lastSaved}. Reloading resets the demo.` : "Changes stay while this page is open. Reloading resets the demo."}</small>
         </div>
         <div className="data-row">
           <span>Last backup</span>
@@ -539,24 +548,23 @@ export function SettingsView() {
         </div>
       </div>
       <div className="data-actions">
-        <Button variant="primary" onClick={exportArchive} disabled={busy !== null || storage.status === "corrupt"}>{busy === "export" ? "Preparing backup…" : "Export backup"}</Button>
+        <Button variant="primary" onClick={exportArchive} disabled={busy !== null}>{busy === "export" ? "Preparing backup…" : "Export backup"}</Button>
         <label className={`button photo-upload file-button${busy !== null ? " is-busy" : ""}`}>Import backup<input type="file" accept=".json,application/json" disabled={busy !== null} onChange={event => { const file = event.target.files?.[0]; event.currentTarget.value = ""; void onImportFile(file); }}/></label>
       </div>
-      <p className="field-hint">Export saves a JSON file on your device. Import checks the file first, shows a confirmation, then replaces the current archive. Files over 50 MB are rejected.</p>
-      {storage.status === "corrupt" && <p className="field-hint">Export is off while saved data cannot be read. Import a backup or reset the archive.</p>}
+      <p className="field-hint">Export saves a JSON file on your device. Import checks the file first, shows a confirmation, then replaces the titles for this visit. Files over 50 MB are rejected.</p>
       {message && <p className={`form-message is-${message.kind}`} role={message.kind === "error" ? "alert" : "status"}>{message.text}</p>}
     </section>
     <section className="panel" data-reveal>
-      <h2>Reset archive</h2>
-      <p>Reset restores the original sample titles and preferences, and removes titles you added.</p>
-      <Button onClick={() => setResetOpen(true)} className="panel-button">Reset local archive</Button>
+      <h2>Reset demo data</h2>
+      <p>Reset restores the original sample titles, preferences, and theme, and removes titles you added.</p>
+      <Button onClick={() => setResetOpen(true)} className="panel-button">Reset demo data</Button>
     </section>
     {pendingImport && <Dialog open onOpenChange={open => { if (!open && busy !== "import") { setPendingImport(null); setImportError(""); } }} title="Replace the current archive?">
       <p className="sheet-copy">This backup has {pendingImport.titles} {pendingImport.titles === 1 ? "title" : "titles"} and {pendingImport.images} {pendingImport.images === 1 ? "image" : "images"}. Import replaces your current archive ({entries.length} {entries.length === 1 ? "title" : "titles"}).{pendingImport.sizeMB > LARGE_IMPORT_BYTES / (1024 * 1024) ? ` This backup is large (${pendingImport.sizeMB.toFixed(1)} MB), so import may take a moment.` : ""}</p>
       {importError && <p className="form-message is-error" role="alert">{importError}</p>}
       <div className="actions"><Button onClick={() => { setPendingImport(null); setImportError(""); }} disabled={busy === "import"}>Cancel</Button><Button variant="primary" onClick={confirmImport} disabled={busy === "import"}>{busy === "import" ? "Importing…" : "Import and replace"}</Button></div>
     </Dialog>}
-    {resetOpen && <Dialog open onOpenChange={setResetOpen} title="Reset local archive?"><p className="sheet-copy">Your local changes will be replaced with the original sample titles. Local images not used by the sample titles are removed.</p><div className="actions"><Button onClick={() => setResetOpen(false)}>Cancel</Button><Button variant="primary" onClick={handleReset}>Reset archive</Button></div></Dialog>}
+    {resetOpen && <Dialog open onOpenChange={setResetOpen} title="Reset demo data?"><p className="sheet-copy">Your changes will be replaced with the original sample titles. The theme returns to Dark. Local images not used by the sample titles are removed.</p><div className="actions"><Button onClick={() => setResetOpen(false)}>Cancel</Button><Button variant="primary" onClick={handleReset}>Reset demo data</Button></div></Dialog>}
   </>;
 }
 

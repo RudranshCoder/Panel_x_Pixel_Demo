@@ -1,4 +1,4 @@
-import type { ActivityItem, ActivityUndo, ActivityKind, ArtworkRef, Entry, MediaType, Status } from "@/types/library";
+import type { ActivityItem, ActivityUndo, ActivityKind, ArtworkRef, Entry } from "@/types/library";
 import { activityKindList, isArtwork, isMediaType, isStatus } from "@/types/library";
 
 export const ENTRY_LIMITS = {
@@ -38,24 +38,15 @@ export function isHttpUrl(value: string): boolean {
   }
 }
 
-export function isLegacyImageDataUrl(value: string): boolean {
-  return /^data:image\/(?:png|jpe?g|webp|avif);base64,[a-z0-9+/=\s]+$/i.test(value.trim());
-}
-
-export function normalizeArtworkRef(value: unknown, allowLegacyDataUrl = false): ArtworkRef | null {
+export function normalizeArtworkRef(value: unknown): ArtworkRef | null {
   if (typeof value === "string") {
     const text = value.trim();
-    if (!text) return null;
-    if (isHttpUrl(text)) return { kind: "remote", url: text };
-    if (allowLegacyDataUrl && isLegacyImageDataUrl(text)) return { kind: "remote", url: text };
-    return null;
+    return text && isHttpUrl(text) ? { kind: "remote", url: text } : null;
   }
   if (!isRecord(value)) return null;
   if (value.kind === "remote") {
     const url = typeof value.url === "string" ? value.url.trim() : "";
-    if (isHttpUrl(url)) return { kind: "remote", url };
-    if (allowLegacyDataUrl && isLegacyImageDataUrl(url)) return { kind: "remote", url };
-    return null;
+    return isHttpUrl(url) ? { kind: "remote", url } : null;
   }
   if (value.kind === "local") {
     const assetId = typeof value.assetId === "string" ? value.assetId.trim() : "";
@@ -153,12 +144,12 @@ export function validateEntryInput(input: unknown): ValidationResult<Entry> {
 
   let cover: ArtworkRef | null = null;
   if (input.cover !== undefined && input.cover !== null && input.cover !== "") {
-    cover = normalizeArtworkRef(input.cover, false);
+    cover = normalizeArtworkRef(input.cover);
     if (!cover) errors.push("Cover must be an http(s) image link or an uploaded image.");
   }
   let panel: ArtworkRef | null = null;
   if (input.panel !== undefined && input.panel !== null && input.panel !== "") {
-    panel = normalizeArtworkRef(input.panel, false);
+    panel = normalizeArtworkRef(input.panel);
     if (!panel) errors.push("Panel must be an http(s) image link or an uploaded image.");
   }
 
@@ -192,86 +183,6 @@ export function validateEntryInput(input: unknown): ValidationResult<Entry> {
   };
 }
 
-function clampInteger(value: unknown, min: number, max: number, fallback: number): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
-  return Math.max(min, Math.min(max, Math.trunc(value)));
-}
-
-function defaultFormat(type: MediaType): string {
-  return type === "anime" ? "TV series" : type === "manhwa" ? "Webtoon" : type === "manhua" ? "Full-color comic" : "Manga";
-}
-
-/** Lenient reader for stored data. It applies the v2 to v3 field migration and status invariants. */
-export function normalizeEntry(input: unknown, fallbackYear = 2025): Entry | null {
-  if (!isRecord(input)) return null;
-  const id = typeof input.id === "string" ? input.id.trim() : "";
-  const title = typeof input.title === "string" ? input.title.trim().slice(0, ENTRY_LIMITS.title) : "";
-  if (!id || id.length > ENTRY_LIMITS.id || !title || !isMediaType(input.type)) return null;
-  const type = input.type;
-
-  const total = clampInteger(input.total, 1, ENTRY_LIMITS.total, 1);
-  let progress = clampInteger(input.progress, 0, total, 0);
-  let status: Status = isStatus(input.status) ? input.status : "planned";
-  if (status === "completed") progress = total;
-  else if (status === "planned") progress = 0;
-  else if (status === "in_progress" && progress >= total) { status = "completed"; progress = total; }
-
-  const rawSeasons = input.seasons;
-  const rawVolumes = input.volumes;
-  let seasons: number | undefined;
-  let volumes: number | undefined;
-  if (type === "anime") {
-    if (rawSeasons !== undefined && rawSeasons !== null && rawSeasons !== "") seasons = clampInteger(rawSeasons, 0, ENTRY_LIMITS.count, 0);
-  } else {
-    const rawCount = rawVolumes !== undefined && rawVolumes !== null && rawVolumes !== "" ? rawVolumes : rawSeasons;
-    if (rawCount !== undefined && rawCount !== null && rawCount !== "") volumes = clampInteger(rawCount, 0, ENTRY_LIMITS.count, 0);
-  }
-
-  const format = typeof input.format === "string" ? input.format.trim().slice(0, ENTRY_LIMITS.format) : "";
-  const genres = Array.isArray(input.genres)
-    ? Array.from(new Set(input.genres.filter((item): item is string => typeof item === "string").map(item => item.trim().slice(0, ENTRY_LIMITS.genre)).filter(Boolean))).slice(0, ENTRY_LIMITS.genres)
-    : [];
-  const synopsis = typeof input.synopsis === "string" ? input.synopsis.trim().slice(0, ENTRY_LIMITS.synopsis) : "";
-  const rawNotes = typeof input.notes === "string" ? input.notes.trim().slice(0, ENTRY_LIMITS.notes) : "";
-  const updatedAt = typeof input.updatedAt === "string" && !Number.isNaN(new Date(input.updatedAt).getTime()) ? input.updatedAt : undefined;
-  const score = isInteger(input.score) && input.score >= 1 && input.score <= 10 ? input.score : null;
-  const year = clampInteger(input.year, ENTRY_LIMITS.yearMin, ENTRY_LIMITS.yearMax, fallbackYear);
-  const hasCover = Object.prototype.hasOwnProperty.call(input, "cover") && input.cover !== undefined;
-  const hasPanel = Object.prototype.hasOwnProperty.call(input, "panel") && input.panel !== undefined;
-  const cover = normalizeArtworkRef(input.cover, true);
-  const panel = normalizeArtworkRef(input.panel, true);
-
-  return {
-    id, title, type, status, progress, total,
-    ...(seasons !== undefined ? { seasons } : {}),
-    ...(volumes !== undefined ? { volumes } : {}),
-    ...(hasCover ? { cover } : {}),
-    ...(hasPanel ? { panel } : {}),
-    score,
-    favorite: Boolean(input.favorite),
-    year,
-    format: format || defaultFormat(type),
-    genres,
-    synopsis,
-    ...(rawNotes ? { notes: rawNotes } : {}),
-    ...(updatedAt ? { updatedAt } : {}),
-    art: isArtwork(input.art) ? input.art : "forest",
-  };
-}
-
-export function legacyImageRefs(entries: Entry[]): { entryId: string; field: "cover" | "panel"; dataUrl: string }[] {
-  const found: { entryId: string; field: "cover" | "panel"; dataUrl: string }[] = [];
-  for (const entry of entries) {
-    for (const field of ["cover", "panel"] as const) {
-      const ref = entry[field];
-      if (ref && ref.kind === "remote" && ref.url.startsWith("data:")) {
-        found.push({ entryId: entry.id, field, dataUrl: ref.url });
-      }
-    }
-  }
-  return found;
-}
-
 function cleanUndo(value: unknown): ActivityUndo | undefined {
   if (!isRecord(value)) return undefined;
   if (!isInteger(value.progress) || value.progress < 0 || !isStatus(value.status)) return undefined;
@@ -290,9 +201,4 @@ export function normalizeActivityItem(input: unknown): ActivityItem | null {
   if (!id || !entryId || !title || !type || !kind || !at) return null;
   const undo = cleanUndo(input.undo);
   return { id, entryId, title, type, kind, detail, at, ...(undo ? { undo } : {}) };
-}
-
-export function normalizeActivity(items: unknown): ActivityItem[] {
-  if (!Array.isArray(items)) return [];
-  return items.map(normalizeActivityItem).filter((item): item is ActivityItem => Boolean(item));
 }

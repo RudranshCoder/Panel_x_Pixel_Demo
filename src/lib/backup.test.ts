@@ -3,7 +3,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entry } from "@/types/library";
 import { BACKUP_FORMAT, BACKUP_VERSION, applyBackup, createBackup, validateBackup, type BackupFile } from "@/lib/backup";
-import { blobToDataUrl, getImage, listImageIds, putImageBlob, resetImageStoreForTests } from "@/lib/image-store";
+import { getImage, listImageIds, putImageBlob, resetImageStoreForTests } from "@/lib/image-store";
 import { baseEntry } from "@/lib/test-helpers";
 
 function pngBlob(text = "image"): Blob {
@@ -42,16 +42,6 @@ describe("backup export", () => {
     expect(backup.archive.entries).toHaveLength(3);
     expect(backup.archive.preferences).toEqual({ compact: true, reduceMotion: false });
     expect(validateBackup(JSON.parse(JSON.stringify(backup))).ok).toBe(true);
-  });
-
-  it("converts old base64 covers into backup images without changing the source entry", async () => {
-    const memory = await blobToDataUrl(pngBlob("old-cover"));
-    const entry = { ...baseEntry({ id: "old" }), cover: { kind: "remote" as const, url: memory } };
-    const backup = await createBackup({ entries: [entry], activity: [], compact: false, reduceMotion: false });
-    expect(backup.assets).toHaveLength(1);
-    expect(backup.archive.entries[0].cover?.kind).toBe("local");
-    expect(entry.cover?.kind).toBe("remote");
-    expect(validateBackup(backup).ok).toBe(true);
   });
 
   it("stops with a clear error when a local image is missing", async () => {
@@ -146,9 +136,9 @@ describe("backup import", () => {
     const { source } = await seed();
     const backup = await createBackup(source);
     const before = (await listImageIds()).sort();
-    const result = await applyBackup(backup, () => ({ ok: false, error: "Browser storage is full. Export a backup, then remove some titles or local images." }));
+    const result = await applyBackup(backup, () => ({ ok: false, error: "The import could not be saved." }));
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toContain("storage is full");
+    if (!result.ok) expect(result.error).toContain("could not be saved");
     expect((await listImageIds()).sort()).toEqual(before);
   });
 

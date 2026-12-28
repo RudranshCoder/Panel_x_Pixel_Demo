@@ -2,6 +2,8 @@ export type MediaType = "anime" | "manga" | "manhwa" | "manhua";
 export type Status = "planned" | "in_progress" | "completed" | "on_hold" | "dropped";
 export type Artwork = "sunset" | "winter" | "city" | "forest" | "moon" | "sea";
 
+export type Preferences = { compact: boolean; reduceMotion: boolean };
+
 export type ArtworkRef =
   | { kind: "remote"; url: string }
   | { kind: "local"; assetId: string };

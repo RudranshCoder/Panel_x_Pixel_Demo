@@ -7,8 +7,8 @@ import "./globals.css";
 import { AppFrame } from "@/components/archive-app";
 
 const siteName = "Panel × Pixel";
-const title = "Panel × Pixel — Personal Archive";
-const description = "Your personal anime and manga collection journal.";
+const title = "Panel × Pixel — Demo";
+const description = "A demo of a personal anime and manga collection journal, with sample titles that reset when you reload.";
 const preview = { url: "/preview.jpg", width: 1200, height: 630, type: "image/jpeg", alt: "Panel × Pixel dashboard with the archive shelf and reading journal" };
 
 function requestOrigin(host: string | null, proto: string | null) {
@@ -46,6 +46,10 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
+/* Applies the saved theme before first paint so a light page does not flash dark. */
+const themeInit = `try{var t=localStorage.getItem("panel-pixel-theme");if(t==="dark"||t==="light"||t==="system"){document.documentElement.dataset.theme=t==="system"?(window.matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"):t;}}catch(e){}`;
+
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="en"><body><AppFrame>{children}</AppFrame></body></html>;
+  return <html lang="en" suppressHydrationWarning><head><script dangerouslySetInnerHTML={{ __html: themeInit }}/></head>
+    <body><AppFrame>{children}</AppFrame></body></html>;
 }
