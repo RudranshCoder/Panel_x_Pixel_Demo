@@ -9,3 +9,60 @@ next-env.d.ts
 /freebuff-sites-build/
 /.open-next/
 /.wrangler/
+
+# Dependencies
+node_modules/
+
+# Next.js
+.next/
+out/
+
+# Testing
+coverage/
+
+# TypeScript
+*.tsbuildinfo
+
+# Environment variables
+.env*
+!.env.example
+
+# Build outputs
+/freebuff-sites-build/
+/.open-next/
+/.wrangler/
+/dist/
+/build/
+
+# Cache
+/cache/
+/.turbo/
+
+# Editor
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Temporary files
+*.tmp
+*.bak
+*.swp
+
+# Deployment
+.vercel/
+
+# Local database files
+*.db
+*.sqlite
+*.sqlite3
