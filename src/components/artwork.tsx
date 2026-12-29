@@ -69,8 +69,6 @@ const widePrintByTitle: Record<string, number> = {
   "fullmetal-alchemist-brotherhood": 56142, "death-note": 45294, "one-piece": 56906,
   "sweet-home": 55053, "the-god-of-high-school": 36521, naruto: 37282, dandadan: 56143,
 };
-export type PrintSize = "small" | "medium" | "full";
-
 /* Wide AniList banners for anime titles, shown in the landscape spotlight. */
 const bannerByTitle: Record<string, number> = {
   frieren: 154587, "jujutsu-kaisen": 113415, "vinland-saga": 101348, "solo-leveling-anime": 151807,
@@ -80,7 +78,7 @@ const bannerByTitle: Record<string, number> = {
   "one-piece": 21, dandadan: 171018,
 };
 
-export function ArtworkScene({ art, poster = false, entryId, cover, eager = false, printSize = "medium" }: { art: Artwork; poster?: boolean; entryId?: string; cover?: ArtworkRef | null; eager?: boolean; printSize?: PrintSize }) {
+export function ArtworkScene({ art, poster = false, entryId, cover, eager = false }: { art: Artwork; poster?: boolean; entryId?: string; cover?: ArtworkRef | null; eager?: boolean }) {
   const id = useId().replace(/:/g, "");
   const { src } = useArtworkUrl(cover);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -89,7 +87,7 @@ export function ArtworkScene({ art, poster = false, entryId, cover, eager = fals
   if (banner) return <Image className="artwork-scene print-art" src={`/art/banner/${banner}.jpg`} alt="" width={1920} height={500} unoptimized loading={loading}/>;
   if (src && failedSrc !== src) return <Image className="artwork-scene print-art" src={src} alt="" width={600} height={900} unoptimized loading={loading} onError={() => setFailedSrc(src)}/>;
   const print = entryId ? (!poster && widePrintByTitle[entryId]) || printByTitle[entryId] : undefined;
-  if (print) return <Image className="artwork-scene print-art" src={printSize === "full" ? `/art/${print}.jpg` : `/art/${printSize}/${print}.jpg`} alt="" width={600} height={625} unoptimized loading={loading}/>;
+  if (print) return <Image className="artwork-scene print-art" src={`/art/${print}.jpg`} alt="" width={600} height={625} unoptimized loading={loading}/>;
   if (poster) return <Image className="artwork-scene print-art" src={coverChoiceSrc(art)} alt="" width={600} height={900} unoptimized loading={loading}/>;
   const [sky, light, far, mid, ink] = palettes[art];
   const prefix = `scene-${id}`;

@@ -183,7 +183,7 @@ export function RouteSweep({ trigger }: { trigger: string }) {
   return <span ref={ref} className="route-sweep" aria-hidden="true"/>;
 }
 
-/* Click: a soft ember ripple blooms at the pointer on buttons, links and other clickable controls. */
+/* Click: a thin ember ring and six pale rays burst outward from the pointer on buttons, links and other clickable controls. */
 export function ClickPulse() {
   const layer = useRef<HTMLDivElement>(null);
   const reduced = useReduced();
@@ -199,10 +199,11 @@ export function ClickPulse() {
       pulse.className = "click-pulse";
       pulse.style.setProperty("--x", `${event.clientX}px`);
       pulse.style.setProperty("--y", `${event.clientY}px`);
+      for (let index = 0; index < 6; index += 1) pulse.appendChild(document.createElement("i"));
       host!.appendChild(pulse);
       const remove = () => pulse.remove();
-      pulse.addEventListener("animationend", remove, { once: true });
-      window.setTimeout(remove, 800);
+      pulse.lastElementChild?.addEventListener("animationend", remove, { once: true });
+      window.setTimeout(remove, 900);
     }
     document.addEventListener("click", onClick);
     return () => document.removeEventListener("click", onClick);
@@ -349,12 +350,12 @@ export function DonutChart({ segments, total, label, children }: { segments: { l
   }, [segments, total, reduced]);
   return <div ref={root} className="donut" style={{ width: size, height: size }}>
     <svg ref={svg} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`${label}: ${segments.map(segment => `${segment.label} ${segment.value}`).join(", ")}`}>
-      <circle cx={center} cy={center} r={radius} fill="none" stroke="#2e2e33" strokeWidth={stroke}/>
+      <circle cx={center} cy={center} r={radius} fill="none" stroke="#2c2621" strokeWidth={stroke}/>
       {total > 0 && arcs.filter(arc => arc.value > 0).map(arc => {
         const length = (arc.value / total) * circumference;
         const visible = Math.max(0.5, length - 4);
         const angle = -90 + (arc.start / total) * 360;
-        return <circle key={arc.label} className="donut-arc" cx={center} cy={center} r={radius} fill="none" stroke={arc.color} strokeWidth={stroke}
+        return <circle key={arc.label} className="donut-arc" cx={center} cy={center} r={radius} fill="none" style={{ stroke: arc.color }} strokeWidth={stroke}
           strokeDasharray={`${visible} ${circumference - visible}`} strokeDashoffset={0} data-len={visible}
           transform={`rotate(${angle} ${center} ${center})`}/>;
       })}

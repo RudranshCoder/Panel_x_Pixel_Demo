@@ -1,8 +1,9 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowLeft, ArrowRight, Heart, Monitor, Moon, Plus, RotateCcw, Search, SlidersHorizontal, Star, Sun } from "lucide-react";
 import { getBackupReminder, markBackup, resetDemo, restoreBackup, undoActivity, updateDemo, useDemoStore, type ThemePreference } from "@/lib/demo-store";
+import { demoEntries } from "@/data/demo";
 import { LARGE_EXPORT_BYTES, LARGE_IMPORT_BYTES, MAX_IMPORT_FILE_BYTES, createBackup, validateBackup, type BackupFile } from "@/lib/backup";
 import type { ActivityItem, Entry, MediaType, Status } from "@/types/library";
 import { statusLabels, unit } from "@/types/library";
@@ -41,6 +42,24 @@ function activityDate(iso: string) {
 
 const JOURNAL_PAGE_SIZE = 6;
 const HERO_ADVANCE_MS = 5000;
+
+function shuffled<T>(items: T[]): T[] {
+  const next = [...items];
+  for (let index = next.length - 1; index > 0; index -= 1) {
+    const swap = Math.floor(Math.random() * (index + 1));
+    [next[index], next[swap]] = [next[swap], next[index]];
+  }
+  return next;
+}
+
+/* One random order per page visit, kept out of the server render so hydration starts in the same order. */
+let homeOrder: string[] | null = null;
+function subscribeHomeOrder() { return () => {}; }
+function getHomeOrder() {
+  if (!homeOrder) homeOrder = shuffled(demoEntries.map(entry => entry.id));
+  return homeOrder;
+}
+function getServerHomeOrder() { return null; }
 
 function ActivityTimeline({ entries, activity }: { entries: Entry[]; activity: ActivityItem[] }) {
   const [progressId, setProgressId] = useState<string | null>(null);
@@ -84,25 +103,45 @@ function ActivityTimeline({ entries, activity }: { entries: Entry[]; activity: A
 
 export function Dashboard() {
   const { entries, activity } = useDemoStore();
-  const [activeIndex, setActiveIndex] = useState(() => Math.max(0, entries.findIndex(entry => entry.type === "anime" && entry.status === "in_progress")));
+  const order = useSyncExternalStore(subscribeHomeOrder, getHomeOrder, getServerHomeOrder);
+  const [activeIndex, setActiveIndex] = useState(0);
   const [progressOpen, setProgressOpen] = useState(false);
   const [dragX, setDragX] = useState(0);
+  const [dragging, setDragging] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [focusPaused, setFocusPaused] = useState(false);
+  const [announcement, setAnnouncement] = useState({ text: "", seq: 0 });
   const dragStart = useRef<{ x: number; id: number } | null>(null);
   const dragged = useRef(false);
   const reduced = useReduced();
-  const activePos = entries.length ? activeIndex % entries.length : 0;
-  const active = entries[activePos];
+  const byId = new Map(entries.map(entry => [entry.id, entry]));
+  const homeEntries = order
+    ? [...order.flatMap(id => { const entry = byId.get(id); return entry ? [entry] : []; }), ...entries.filter(entry => !order.includes(entry.id))]
+    : entries;
+  const activePos = homeEntries.length ? activeIndex % homeEntries.length : 0;
+  const active = homeEntries[activePos];
+  function announceSlide(index: number) {
+    const entry = homeEntries[index];
+    if (!entry) return;
+    setAnnouncement(current => ({ text: `${index + 1} of ${homeEntries.length}: ${entry.title}`, seq: current.seq + 1 }));
+  }
+  function selectSlide(index: number) {
+    if (!homeEntries.length) return;
+    const next = ((index % homeEntries.length) + homeEntries.length) % homeEntries.length;
+    setActiveIndex(next);
+    announceSlide(next);
+  }
   function move(direction: number) {
-    if (!entries.length) return;
-    setActiveIndex((activePos + direction + entries.length) % entries.length);
+    if (!homeEntries.length) return;
+    selectSlide(activePos + direction);
   }
   function startDrag(event: React.PointerEvent<HTMLDivElement>) {
     if (event.pointerType === "mouse" && event.button !== 0) return;
     if ((event.target as HTMLElement).closest(".hero-save")) return;
+    if (dragStart.current) return;
     dragStart.current = { x: event.clientX, id: event.pointerId };
     dragged.current = false;
+    if (event.pointerType === "touch") setDragging(true);
   }
   function moveDrag(event: React.PointerEvent<HTMLDivElement>) {
     const start = dragStart.current;
@@ -110,6 +149,7 @@ export function Dashboard() {
     const delta = event.clientX - start.x;
     if (!dragged.current && Math.abs(delta) > 6) {
       dragged.current = true;
+      setDragging(true);
       event.currentTarget.setPointerCapture(event.pointerId);
     }
     if (dragged.current) setDragX(delta);
@@ -119,6 +159,7 @@ export function Dashboard() {
     if (!start || start.id !== event.pointerId) return;
     const delta = event.clientX - start.x;
     dragStart.current = null;
+    setDragging(false);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
     setDragX(0);
     if (dragged.current) {
@@ -130,17 +171,18 @@ export function Dashboard() {
   function cancelDrag(event: React.PointerEvent<HTMLDivElement>) {
     dragStart.current = null;
     dragged.current = false;
+    setDragging(false);
     setDragX(0);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   }
-  const autoPaused = hovered || focusPaused || reduced;
+  const autoPaused = hovered || focusPaused || reduced || dragging;
   useEffect(() => {
-    if (!entries.length || autoPaused) return;
+    if (!homeEntries.length || autoPaused) return;
     let timer = 0;
     const schedule = () => {
       window.clearTimeout(timer);
       if (document.hidden) return;
-      timer = window.setTimeout(() => setActiveIndex((activePos + 1) % entries.length), HERO_ADVANCE_MS);
+      timer = window.setTimeout(() => setActiveIndex((activePos + 1) % homeEntries.length), HERO_ADVANCE_MS);
     };
     schedule();
     document.addEventListener("visibilitychange", schedule);
@@ -148,7 +190,7 @@ export function Dashboard() {
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", schedule);
     };
-  }, [activePos, entries.length, autoPaused]);
+  }, [activePos, homeEntries.length, autoPaused]);
   if (!active) return <>
     <header className="page-head" data-reveal>
       <div><p className="eyebrow"><i/>Personal archive — {new Date().getFullYear()}</p><h1 className="display">Your watch and read archive</h1></div>
@@ -183,10 +225,10 @@ export function Dashboard() {
       <div className="hero-fan" role="group" aria-roledescription="carousel" aria-label="Featured titles" tabIndex={0} onKeyDown={event => { if (event.key === "ArrowLeft") { event.preventDefault(); move(-1); } if (event.key === "ArrowRight") { event.preventDefault(); move(1); } }} onPointerEnter={event => { if (event.pointerType === "mouse") setHovered(true); }} onPointerLeave={event => { if (event.pointerType === "mouse") setHovered(false); }} onFocusCapture={event => { if (event.target instanceof HTMLElement && event.target.matches(":focus-visible")) setFocusPaused(true); }} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusPaused(false); }}>
         <div className="hero-deck">
           <div className={`hero-stage${dragX ? " is-dragging" : ""}`} style={{ "--drag": `${dragX}px` } as React.CSSProperties} onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={cancelDrag} onDragStart={event => event.preventDefault()}>
-            {entries.map((entry, index) => {
+            {homeEntries.map((entry, index) => {
               let offset = index - activePos;
-              if (offset > entries.length / 2) offset -= entries.length;
-              if (offset < -entries.length / 2) offset += entries.length;
+              if (offset > homeEntries.length / 2) offset -= homeEntries.length;
+              if (offset < -homeEntries.length / 2) offset += homeEntries.length;
               const distance = Math.abs(offset);
               if (distance > 2) return null;
               const sign = Math.sign(offset);
@@ -195,33 +237,32 @@ export function Dashboard() {
                 "--y": `${[0, 2, 6][distance]}%`,
                 "--r": `${sign * [0, 4, 7][distance]}deg`,
                 "--s": String([1, .84, .68][distance]),
-                "--o": String([1, .96, .82][distance]),
-                "--sat": String([1, .9, .8][distance]),
-                "--br": String([1, .84, .72][distance]),
+                "--o": String([1, .98, .9][distance]),
+                "--sat": String([1, .98, .94][distance]),
+                "--br": String([1, .9, .82][distance]),
                 zIndex: 5 - distance,
               } as React.CSSProperties;
               if (distance === 0) return <div key={entry.id} className="hero-card is-active" style={style}>
                 <Link className="hero-card-link" href={`/title/${entry.id}`} aria-label={`Open ${entry.title}`} onClick={event => { if (dragged.current) event.preventDefault(); }}>
                   <ArtworkScene art={entry.art} entryId={entry.id} poster cover={entry.cover} eager/>
-                  <span className="hero-card-index mono">{index + 1}</span>
                   <span className="hero-caption"><small className="mono">{nowLabel}</small><strong>{entry.title}</strong></span>
                 </Link>
                 <button type="button" className="hero-save" aria-label={entry.favorite ? `Remove ${entry.title} from favorites` : `Save ${entry.title} to favorites`} aria-pressed={entry.favorite} onClick={() => changeEntry(entry.id, { favorite: !entry.favorite })}><Heart size={16} strokeWidth={1.5} fill={entry.favorite ? "currentColor" : "none"}/><span>{entry.favorite ? "Saved" : "Save"}</span></button>
               </div>;
-              return <button key={entry.id} type="button" className="hero-card" style={style} aria-label={`Show ${entry.title}`} onClick={() => { if (!dragged.current) setActiveIndex(index); }}>
+              return <button key={entry.id} type="button" className="hero-card" style={style} aria-label={`Show ${entry.title}`} onClick={() => { if (!dragged.current) selectSlide(index); }}>
                 <ArtworkScene art={entry.art} entryId={entry.id} poster cover={entry.cover}/>
-                <span className="hero-card-index mono">{index + 1}</span>
               </button>;
             })}
           </div>
           <div className="hero-dots" aria-label="Choose featured title">
-            {entries.map((entry, index) => <button key={entry.id} type="button" className={`hero-dot${index === activePos ? " is-active" : ""}`} aria-label={`Show ${entry.title}`} aria-current={index === activePos ? "true" : undefined} tabIndex={-1} onClick={() => setActiveIndex(index)}><i aria-hidden="true"/></button>)}
+            {homeEntries.map((entry, index) => <button key={entry.id} type="button" className={`hero-dot${index === activePos ? " is-active" : ""}`} aria-label={`Show ${entry.title}`} aria-current={index === activePos ? "true" : undefined} tabIndex={-1} onClick={() => selectSlide(index)}><i aria-hidden="true"/></button>)}
           </div>
           <div className="hero-fan-controls">
             <button type="button" className="hero-arrow" aria-label="Previous title" onClick={() => move(-1)}><ArrowLeft size={16} strokeWidth={1.5}/></button>
-            <span className="mono hero-count" aria-live="polite">{activePos + 1} / {entries.length}</span>
+            <span className="mono hero-count">{activePos + 1} / {homeEntries.length}</span>
             <button type="button" className="hero-arrow" aria-label="Next title" onClick={() => move(1)}><ArrowRight size={16} strokeWidth={1.5}/></button>
           </div>
+          <span className="sr-only" role="status" aria-live="polite" aria-atomic="true"><span key={announcement.seq}>{announcement.text}</span></span>
         </div>
       </div>
       {progressOpen && <ProgressDialog entry={active} open onOpenChange={setProgressOpen}/>}
@@ -229,7 +270,7 @@ export function Dashboard() {
     <Summary entries={entries}/>
     <section className="block" data-reveal>
       <div className="block-head"><h2>Collection shelf</h2><Link className="link-more" href="/anime">Browse library <ArrowRight size={16} strokeWidth={1.5}/></Link></div>
-      <MediaGrid entries={entries.slice(0, 4)} className="grid-home"/>
+      <MediaGrid entries={homeEntries.slice(0, 4)} className="grid-home"/>
     </section>
     <section className="block" data-reveal>
       <div className="block-head"><h2>Recent activity</h2><span className="mono">Tracking journal — {activity.length} entries</span></div>
@@ -309,7 +350,7 @@ export function DetailView({ id }: { id: string }) {
   return <>
     <Link className="back-link" href={`/${entry.type}`}><ArrowLeft size={16}/> Back to {entry.type} library</Link>
     <section className="detail-grid" data-reveal>
-      <div className="detail-poster"><ArtworkScene art={entry.art} entryId={entry.id} poster cover={entry.cover} eager printSize="full"/></div>
+      <div className="detail-poster"><ArtworkScene art={entry.art} entryId={entry.id} poster cover={entry.cover} eager/></div>
       <div className="detail-copy">
         <p className="eyebrow"><i/>{eyebrowMeta}</p>
         <h1>{entry.title}</h1>
@@ -340,7 +381,7 @@ export function StatisticsView() {
   const { entries } = useDemoStore();
   const rated = entries.filter(entry => entry.score !== null);
   const average = rated.length ? (rated.reduce((sum, entry) => sum + (entry.score ?? 0), 0) / rated.length).toFixed(1) : "—";
-  const statusColors: Record<Status, string> = { planned: "#8c8076", in_progress: "#d97752", completed: "#8d9d7a", on_hold: "#ddb380", dropped: "#625850" };
+  const statusColors: Record<Status, string> = { planned: "var(--status-planned)", in_progress: "var(--status-in-progress)", completed: "var(--status-completed)", on_hold: "var(--status-on-hold)", dropped: "var(--status-dropped)" };
   const segments = statuses.map(value => ({ label: statusLabels[value], value: entries.filter(entry => entry.status === value).length, color: statusColors[value] }));
   const scoreCounts = Array.from({ length: 10 }, (_, i) => ({ score: i + 1, count: entries.filter(entry => entry.score === i + 1).length }));
   const maxScoreCount = Math.max(1, ...scoreCounts.map(item => item.count));

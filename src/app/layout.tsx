@@ -1,7 +1,12 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import "@fontsource-variable/fraunces/wght.css";
-import "@fontsource-variable/instrument-sans/wght.css";
+import "@fontsource-variable/outfit/wght.css";
+import "@fontsource-variable/newsreader/wght.css";
+import "@fontsource/cormorant-garamond/400.css";
+import "@fontsource/cormorant-garamond/500.css";
+import "@fontsource/cormorant-garamond/600.css";
+import "@fontsource/instrument-serif/latin-400.css";
 import "@fontsource/ibm-plex-mono/latin-400.css";
 import "./globals.css";
 import { AppFrame } from "@/components/archive-app";

@@ -31,8 +31,8 @@ Elevated and hover surfaces use warm steps such as `#211c19` and `#2a2420`. Avoi
 
 Loaded in `src/app/layout.tsx` with Fontsource:
 
-- Display and headings: **Fraunces Variable** (`--serif`)
-- Interface and body: **Instrument Sans Variable** (`--sans`)
+- Display and headings: **Fraunces Variable** (`--serif`), a free stand-in for Mirador. Mirador is a paid font (René Bieder). To use it, buy a license, add the files with `next/font/local`, and point `--serif` to it.
+- Interface and body: **Outfit Variable** (`--sans`)
 - Labels, counts, and metadata: **IBM Plex Mono** (`--mono`)
 
 Display headings use tight line height (about `.94` to `1.15`) and negative tracking. Mono labels stay small (10–11 px) and mostly sentence case. Numerals use tabular figures.
@@ -41,7 +41,7 @@ Display headings use tight line height (about `.94` to `1.15`) and negative trac
 
 - Base font size is 14 px. Panels use about 24–28 px vertical padding and sit on a full-width column.
 - Desktop uses a 98 px side rail (`--side: 98px`). Small screens switch to a menu drawer and a top bar.
-- Dashboard leads with a featured title carousel that advances every 5 seconds, then summary counts, a short shelf, and the journal. It pauses on hover, keyboard focus, reduced motion, and hidden tabs.
+- Dashboard leads with a featured title carousel that advances every 5 seconds, then summary counts, a short shelf, and the journal. The carousel and shelf order are shuffled fresh when the dashboard loads. It pauses on hover, touch drags, keyboard focus, reduced motion, and hidden tabs. Manual slide changes are announced to screen readers, while auto-advance stays silent. Posters and carousel cards have no number badges.
 - Anime grid: 6 columns on desktop, 4 columns at 1180 px or less, 3 columns from 761 to 900 px, and 2 columns at 760 px or less. Other libraries use the shared responsive poster grid.
 - Manga uses a paper-gallery treatment: a shelf of standing books, a panel backdrop (uploaded panel or cover collage), and a record card.
 - Manhwa uses a neutral dark bookshelf: obsidian wall, warm grey cloth spines with light ink, a dark ledge, and the active book stepping forward.
@@ -57,7 +57,7 @@ Display headings use tight line height (about `.94` to `1.15`) and negative trac
 - Progress: numeric value plus bar, ring, or dial. Transitions respect `prefers-reduced-motion` and the in-app Reduce motion setting.
 - Forms: labelled fields with hints, inline validation messages (`role="alert"` for errors, `role="status"` for updates), and a confirmation dialog for status changes that reset or raise progress.
 - Local Data: Settings rows show session status and last backup time. Export and import use regular buttons; import requires confirmation with title and image counts.
-- Themes: Dark, Light, and Match system. Light mode swaps the surface tokens to warm paper tones while keeping the ember accent.
+- Themes: Dark, Light, and Match system. Dark mode uses warm charcoal surfaces, lifted hairlines, and a softer terracotta accent. Light mode swaps the surface tokens to warm paper tones while keeping the ember accent.
 
 ## Imagery and fallback art
 

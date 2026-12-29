@@ -1,8 +1,8 @@
 # Artwork credits
 
-The sample titles use cover images from AniList. The local copies in `public/art/` are named by AniList media ID (for example `9253.jpg` for Steins;Gate) and also live in `public/art/small/` and `public/art/medium/`. They are the fallback when a remote cover cannot load. `public/art/85143.jpg` is the Tower of God cover with the publisher strip trimmed from the right edge; the sample entry uses it directly. Anime spotlight banners are local wide copies of the AniList banner images in `public/art/banner/`, named by AniList media ID (up to 1920 px wide). They stay sharp in the wide spotlight frame, where a 460 px cover would be upscaled.
+The sample titles use cover images from AniList. The local copies in `public/art/` are named by AniList media ID (for example `9253.jpg` for Steins;Gate). They are the fallback when a remote cover cannot load. `public/art/85143.jpg` is the Tower of God cover with the publisher strip trimmed from the right edge; the sample entry uses it directly. Anime spotlight banners are local wide copies of the AniList banner images in `public/art/banner/`, named by AniList media ID (up to 1920 px wide). They stay sharp in the wide spotlight frame, where a 460 px cover would be upscaled.
 
-Earlier sample entries use public-domain prints from The Metropolitan Museum of Art's Open Access collection, named by Met object ID. Each local print is stored at up to 4K resolution (3840 px on the long edge) for the detail view. Smaller copies live in `public/art/small/` (720 px) for grids and `public/art/medium/` (1600 px) for posters and shelves.
+Earlier sample entries use public-domain prints from The Metropolitan Museum of Art's Open Access collection, named by Met object ID. Each local print is stored at up to 4K resolution (3840 px on the long edge) in `public/art/` for the detail view, posters, shelves and grids.
 
 | Local image | Collection record |
 | --- | --- |
