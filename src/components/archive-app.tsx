@@ -1,10 +1,10 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
-import { BarChart3, BookOpen, Layers, LayoutDashboard, Menu, ScrollText, Search, Settings2, Tv, X } from "lucide-react";
+import { BarChart3, BookOpen, Layers, LayoutDashboard, Menu, Moon, ScrollText, Search, Settings2, Sun, Tv, X } from "lucide-react";
 import { initStore, useDemoStore } from "@/lib/demo-store";
-import { ClickPulse, RouteSweep, useReduced, useReveal } from "./anime-motion";
+import { switchTheme } from "@/lib/theme-transition";
 import { SearchPalette } from "./search-palette";
 
 const navigation = [
@@ -21,11 +21,10 @@ export function AppFrame({ children }: { children: ReactNode }) {
   const pathname = usePathname() || "/dashboard";
   const segments = pathname.split("/").filter(Boolean);
   const section = segments[0] ?? "dashboard";
-  const key = pathname;
   const [menu, setMenu] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const { reduceMotion, compact, theme } = useDemoStore();
-  const reduced = useReduced();
+  const resolvedTheme = theme === "light" || (theme === "system" && typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: light)").matches) ? "light" : "dark";
 
   useEffect(() => { void initStore(); }, []);
 
@@ -42,51 +41,6 @@ export function AppFrame({ children }: { children: ReactNode }) {
       return () => media.removeEventListener("change", apply);
     }
   }, [theme]);
-  const pageRef = useRef<HTMLElement>(null);
-  const [shown, setShown] = useState<{ key: string; node: ReactNode }>({ key, node: children });
-  const [phase, setPhase] = useState<"idle" | "leaving" | "entering">("idle");
-  const pending = useRef<{ key: string; node: ReactNode } | null>(null);
-  const displayKey = key === shown.key ? key : shown.key;
-  const displayNode = key === shown.key ? children : shown.node;
-  const displaySection = displayKey.split("/").filter(Boolean)[0] ?? "dashboard";
-  const motionKey = displayKey + (reduceMotion ? "-calm" : "");
-  useReveal(pageRef, motionKey);
-
-  useEffect(() => {
-    if (key === shown.key) return;
-    pending.current = { key, node: children };
-    if (reduced || reduceMotion) {
-      const timer = window.setTimeout(() => {
-        const next = pending.current;
-        pending.current = null;
-        if (next) setShown(next);
-        setPhase("idle");
-      }, 0);
-      return () => window.clearTimeout(timer);
-    }
-    const frame = requestAnimationFrame(() => {
-      setPhase(current => current === "leaving" ? current : "leaving");
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [key, children, reduced, reduceMotion, shown.key]);
-
-  useEffect(() => {
-    if (phase === "leaving") {
-      const timer = window.setTimeout(() => {
-        const next = pending.current;
-        pending.current = null;
-        if (!next) { setPhase("idle"); return; }
-        setShown(next);
-        setPhase("entering");
-      }, 230);
-      return () => window.clearTimeout(timer);
-    }
-    if (phase === "entering") {
-      const timer = window.setTimeout(() => setPhase("idle"), 620);
-      return () => window.clearTimeout(timer);
-    }
-  }, [phase]);
-
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null;
@@ -102,14 +56,12 @@ export function AppFrame({ children }: { children: ReactNode }) {
 
   const label = navigation.find(item => item.id === section)?.label ?? (section === "title" ? "Title details" : "Not found");
   const index = navigation.findIndex(item => item.id === section) + 1 || 8;
-  const stageClass = phase === "leaving" ? " is-leaving" : phase === "entering" && key === shown.key ? " is-entering" : "";
   return <div className={`app ${section === "dashboard" ? "is-home" : ""} ${reduceMotion ? "reduce-motion" : ""} ${compact ? "compact" : ""}`}>
-    {section !== "dashboard" && <RouteSweep trigger={key}/>}
     <button className={`drawer-veil ${menu ? "is-open" : ""}`} aria-label="Close navigation" aria-hidden={!menu} tabIndex={menu ? 0 : -1} onClick={() => setMenu(false)}/>
     <aside className={`drawer ${menu ? "is-open" : ""}`} aria-label="Navigation" aria-hidden={!menu} inert={!menu}>
-      <div className="drawer-top"><span className="mono">Index</span><button className="icon-btn" aria-label="Close navigation" onClick={() => setMenu(false)}><X size={20}/></button></div>
+      <div className="drawer-top"><span className="meta-label">Index</span><button className="icon-btn" aria-label="Close navigation" onClick={() => setMenu(false)}><X size={20}/></button></div>
       <nav className="drawer-nav">{navigation.map((item, position) => <Link key={item.id} href={`/${item.id}`} className={`drawer-link ${section === item.id ? "is-active" : ""}`} onClick={() => setMenu(false)}><span className="drawer-num mono">{position + 1}</span>{item.label}</Link>)}</nav>
-      <div className="drawer-foot mono">Panel × Pixel — Personal archive</div>
+      <div className="drawer-foot meta-label">Panel × Pixel — Personal archive</div>
     </aside>
     <aside className="side">
       <Link href="/dashboard" className="side-brand" aria-label="Panel × Pixel home">
@@ -124,21 +76,20 @@ export function AppFrame({ children }: { children: ReactNode }) {
     <div className="shell">
       <header className="topbar">
         <button className="icon-btn mobile-menu" aria-label={menu ? "Close navigation" : "Open navigation"} aria-expanded={menu} onClick={() => setMenu(!menu)}>{menu ? <X size={20}/> : <Menu size={20}/>}</button>
-        <div className="crumb"><span className="mono">Archive</span><span className="crumb-slash">/</span><span className="mono crumb-current">{label}</span></div>
+        <div className="crumb"><span className="meta-label">Archive</span><span className="crumb-slash">/</span><span className="meta-label crumb-current">{label}</span></div>
         <div className="top-actions">
+          <button type="button" className="icon-btn" aria-label={resolvedTheme === "dark" ? "Switch to light theme" : "Switch to dark theme"} onClick={(event) => switchTheme(resolvedTheme === "dark" ? "light" : "dark", event.currentTarget)}>
+            {resolvedTheme === "dark" ? <Sun size={18} strokeWidth={1.5}/> : <Moon size={18} strokeWidth={1.5}/>}
+          </button>
           <button type="button" className="search-trigger" aria-label="Search titles and pages" aria-haspopup="dialog" onClick={() => setSearchOpen(true)}><Search size={16}/><span className="search-trigger-label">Search</span><kbd>Ctrl K</kbd></button>
-          <span className="live-pill demo-pill" title="Demo with sample data. Reloading the page resets all changes.">Demo<span className="demo-pill-site"> site</span></span>
-          <span className="live-pill" title="Changes stay in this tab until you reload. Reloading resets the demo."><i/>Saved this visit</span>
+          <span className="demo-indicator" title="Demo with sample titles. Changes stay in this tab until you reload. Reloading resets the demo."><i aria-hidden="true"/>Demo<span className="demo-indicator-detail"> · resets on reload</span></span>
         </div>
       </header>
-      <main ref={pageRef} className={`page page-${displaySection} ${compact ? "is-compact" : ""}`}>
-        <div key={displayKey} className={`page-stage${stageClass}`}>
-          {displayNode}
-        </div>
+      <main className={`page page-${section} ${compact ? "is-compact" : ""}`}>
+        {children}
       </main>
-      <footer className="site-foot"><span className="mono">Panel × Pixel — Vol. {index}</span><span className="mono">Your archive, in motion</span></footer>
+      <footer className="site-foot"><span className="meta-label">Panel × Pixel — Vol. {index}</span><span className="meta-label">This session only</span></footer>
     </div>
     <SearchPalette open={searchOpen} onOpenChange={setSearchOpen}/>
-    <ClickPulse/>
   </div>;
 }

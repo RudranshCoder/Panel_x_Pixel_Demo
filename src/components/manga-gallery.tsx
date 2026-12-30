@@ -9,6 +9,7 @@ import { BookShelf } from "./book-shelf";
 import { changeEntry, EmptyState, ProgressDialog, StatusBadge } from "./media";
 import { Counter, ProgressDial, Rail, WordSwap } from "./anime-motion";
 import { useDemoStore } from "@/lib/demo-store";
+import { useCoverAccent } from "@/lib/cover-accent";
 
 const collagePanels = ["a", "b", "c"] as const;
 
@@ -18,6 +19,7 @@ export function MangaGallery({ entries }: { entries: Entry[] }) {
   const [failedPanel, setFailedPanel] = useState<string | null>(null);
   const { reduceMotion } = useDemoStore();
   const current = entries.find(entry => entry.id === selected) ?? entries[0];
+  useCoverAccent(current?.cover, current?.art);
   const panelUrl = useArtworkUrl(current?.panel);
   if (!current) return <EmptyState title="No manga found"><p>Adjust your filters, or use Add title to add one to your collection.</p></EmptyState>;
   const percent = current.total ? Math.max(0, Math.min(1, current.progress / current.total)) : 0;
@@ -34,7 +36,7 @@ export function MangaGallery({ entries }: { entries: Entry[] }) {
     <BookShelf entries={entries} activeIndex={activeIndex} onSelect={index => setSelected(entries[index].id)} variant="paper" label="Manga" backdrop={backdrop}/>
     <div className="print-record">
       <div>
-        <span className="mono print-kicker" key={`kicker-${current.id}`}>Manga — {current.year}{current.format && current.format.toLowerCase() !== "manga" ? ` — ${current.format}` : ""}</span>
+        <span className="print-kicker" key={`kicker-${current.id}`}>Manga — {current.year}{current.format && current.format.toLowerCase() !== "manga" ? ` — ${current.format}` : ""}</span>
         <h3><WordSwap key={current.id} text={current.title}/></h3>
         <div className="print-meta"><StatusBadge status={current.status}/><span><Counter key={`p-${current.id}`} value={current.progress}/> / {current.total} chapters</span></div>
       </div>

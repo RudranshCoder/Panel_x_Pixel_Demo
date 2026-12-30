@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useState, type CSSProperties, type KeyboardEvent } from "react";
 import { ArrowLeft, ArrowRight, Grid2X2, Heart, Layers, Plus, Search, SlidersHorizontal } from "lucide-react";
 import { useDemoStore } from "@/lib/demo-store";
+import { useCoverAccent } from "@/lib/cover-accent";
 import { statusLabels, unit, type Status } from "@/types/library";
 import { ArtworkScene } from "./artwork";
 import { changeEntry, EmptyState, MediaGrid, ProgressDialog, StatusBadge } from "./media";
@@ -40,6 +41,7 @@ export function ManhwaLibrary() {
   const count = items.length;
   const activeIndex = count ? index % count : 0;
   const current = items[activeIndex];
+  useCoverAccent(current?.cover, current?.art);
   const percent = current?.total ? Math.max(0, Math.min(1, current.progress / current.total)) : 0;
 
   function move(direction: number) {
@@ -122,8 +124,8 @@ export function ManhwaLibrary() {
           </div>
         </section>
         <div className="webtoon-record" data-reveal>
-          <div className="webtoon-record-main">
-            <span className="mono webtoon-kicker" key={`kicker-${current.id}`}>Manhwa — {current.year} — {current.format}</span>
+          <div className="webtoon-record-main" key={current.id}>
+            <span className="webtoon-kicker" key={`kicker-${current.id}`}>Manhwa — {current.year} — {current.format}</span>
             <h3><WordSwap key={current.id} text={current.title}/></h3>
             <div className="webtoon-record-meta" key={`meta-${current.id}`}><StatusBadge status={current.status}/><span className="mono"><Counter key={`p-${current.id}`} value={current.progress}/> / {current.total} {unit(current.type)}</span></div>
             <Rail value={percent}/>

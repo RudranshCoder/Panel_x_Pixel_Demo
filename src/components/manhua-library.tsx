@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ArrowLeft, ArrowRight, Grid2X2, Heart, Plus, ScrollText, Search, SlidersHorizontal } from "lucide-react";
 import { useDemoStore } from "@/lib/demo-store";
+import { useCoverAccent } from "@/lib/cover-accent";
 import { statusLabels, unit, type Status } from "@/types/library";
 import { ArtworkScene } from "./artwork";
 import { changeEntry, EmptyState, MediaGrid, ProgressDialog, StatusBadge } from "./media";
@@ -26,6 +27,7 @@ export function ManhuaLibrary() {
   const items = entries.filter(entry => entry.type === "manhua" && entry.title.toLowerCase().includes(query.toLowerCase()) && (status === "all" || entry.status === status) && (!favoriteOnly || entry.favorite));
   const activeIndex = items.length ? index % items.length : 0;
   const current = items[activeIndex];
+  useCoverAccent(current?.cover, current?.art);
   const percent = current?.total ? Math.max(0, Math.min(1, current.progress / current.total)) : 0;
 
   function move(direction: number) {
@@ -74,7 +76,6 @@ export function ManhuaLibrary() {
                 return <button key={entry.id} type="button" ref={element => { leafRefs.current[itemIndex] = element; }} className={`manhua-leaf${itemIndex === activeIndex ? " is-active" : ""}`} style={leafStyle} aria-label={itemIndex === activeIndex ? `${entry.title}, current title` : `Show ${entry.title}`} aria-pressed={itemIndex === activeIndex} onClick={() => setIndex(itemIndex)}>
                   <span className="manhua-leaf-poster">
                     <ArtworkScene art={entry.art} entryId={entry.id} poster cover={entry.cover} eager={itemIndex === activeIndex}/>
-                    <span className="manhua-leaf-sheen" aria-hidden="true"/>
                     <span className="manhua-leaf-seal" aria-hidden="true">{String(itemIndex + 1).padStart(2, "0")}</span>
                   </span>
                   <span className="manhua-leaf-title">{entry.title}</span>
@@ -91,7 +92,7 @@ export function ManhuaLibrary() {
             <div className="manhua-record-head">
               <span className="manhua-record-seal" key={`seal-${current.id}`} aria-hidden="true">{String(activeIndex + 1).padStart(2, "0")}</span>
               <div>
-                <p className="manhua-overline mono" key={`ov-${current.id}`}>Manhua — {current.year}{current.format && current.format.toLowerCase() !== "manhua" ? ` — ${current.format}` : ""}</p>
+                <p className="manhua-overline" key={`ov-${current.id}`}>Manhua — {current.year}{current.format && current.format.toLowerCase() !== "manhua" ? ` — ${current.format}` : ""}</p>
                 <h3><WordSwap key={current.id} text={current.title}/></h3>
               </div>
             </div>

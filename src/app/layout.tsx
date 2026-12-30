@@ -1,19 +1,11 @@
 import type { Metadata } from "next";
-import localFont from "next/font/local";
 import { headers } from "next/headers";
-import "@fontsource-variable/newsreader/wght.css";
-import "@fontsource-variable/outfit/wght.css";
-import "@fontsource/ibm-plex-mono/latin-400.css";
+import "@fontsource-variable/bricolage-grotesque/wght.css";
+import "@fontsource-variable/petrona/wght.css";
+import "@fontsource-variable/hanken-grotesk/wght.css";
+import "@fontsource-variable/jetbrains-mono/wght.css";
 import "./globals.css";
 import { AppFrame } from "@/components/archive-app";
-
-const kenfolg = localFont({
-  src: "./fonts/MadeKenfolg.woff2",
-  weight: "700",
-  style: "normal",
-  display: "swap",
-  variable: "--font-kenfolg",
-});
 
 const siteName = "Panel × Pixel";
 const title = "Panel × Pixel — Demo";
@@ -59,6 +51,6 @@ export async function generateMetadata(): Promise<Metadata> {
 const themeInit = `try{var t=localStorage.getItem("panel-pixel-theme");if(t==="dark"||t==="light"||t==="system"){document.documentElement.dataset.theme=t==="system"?(window.matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"):t;}}catch(e){}`;
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="en" className={kenfolg.variable} suppressHydrationWarning><head><script dangerouslySetInnerHTML={{ __html: themeInit }}/></head>
+  return <html lang="en" suppressHydrationWarning><head><script dangerouslySetInnerHTML={{ __html: themeInit }}/></head>
     <body><AppFrame>{children}</AppFrame></body></html>;
 }

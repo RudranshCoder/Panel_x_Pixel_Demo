@@ -42,7 +42,7 @@ A demo of a personal, local-first archive for anime, manga, manhwa, and manhua. 
 - TypeScript 6.0.3
 - Tailwind CSS 4.3.5 with a custom CSS design system in `src/app/globals.css`
 - anime.js 5.1, Radix Dialog, lucide-react icons
-- Fonts: MADE Kenfolg for headings (self-hosted WOFF2 in `src/app/fonts/`; free licence is for personal use only — buy a commercial licence via `pixelsurplus.com/products/made-kenfolg` before commercial or public use), plus Newsreader, Outfit, and IBM Plex Mono (Fontsource)
+- Typography: Quiet Modernist — Bricolage Grotesque Variable for headings, Petrona Variable for literary accents and card titles, Hanken Grotesk Variable for interface text, and JetBrains Mono Variable for numbers, counts, and keyboard hints (self-hosted Fontsource)
 - Vitest 5.1 and fake-indexeddb for tests
 
 The only server route is `GET /api/reference`, which queries AniList for title metadata. It uses no API key and stores nothing.

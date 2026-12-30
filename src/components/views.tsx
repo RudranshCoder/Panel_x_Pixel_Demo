@@ -14,6 +14,8 @@ import { ManualAddDialog } from "./manual-add";
 import { changeEntry, EmptyState, MediaGrid, ProgressDialog, StatusBadge } from "./media";
 import { MangaGallery } from "./manga-gallery";
 import { Counter, DonutChart, ProgressDial, Rail, Ring, WordSwap, useReduced, useStagger } from "./anime-motion";
+import { useCoverAccent } from "@/lib/cover-accent";
+import { switchTheme } from "@/lib/theme-transition";
 
 const statuses: Status[] = ["planned", "in_progress", "completed", "on_hold", "dropped"];
 
@@ -27,7 +29,7 @@ function Summary({ entries }: { entries: Entry[] }) {
     { label: "Completed", value: entries.filter(entry => entry.status === "completed").length },
   ];
   return <div className="ledger" data-reveal>{stats.map((stat, index) => <div className="ledger-cell" key={stat.label}>
-    <span className="mono">{index + 1} — {stat.label}</span>
+    <span className="ledger-label">{index + 1} — {stat.label}</span>
     <strong className="ledger-num"><Counter value={stat.value}/></strong>
   </div>)}</div>;
 }
@@ -94,7 +96,7 @@ function ActivityTimeline({ entries, activity }: { entries: Entry[]; activity: A
     </ol>
     {activity.length > JOURNAL_PAGE_SIZE && <div className="journal-more journal-pager">
       <button type="button" className="button button-ghost" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</button>
-      <span className="mono muted" aria-live="polite">Page {currentPage + 1} of {pageCount} · {activity.length} entries</span>
+      <span className="meta-label muted" aria-live="polite">Page {currentPage + 1} of {pageCount} · {activity.length} entries</span>
       <button type="button" className="button button-ghost" disabled={currentPage >= pageCount - 1} onClick={() => setPage(currentPage + 1)}>Next</button>
     </div>}
     {progressEntry && <ProgressDialog entry={progressEntry} open onOpenChange={open => { if (!open) setProgressId(null); }}/>}
@@ -120,6 +122,7 @@ export function Dashboard() {
     : entries;
   const activePos = homeEntries.length ? activeIndex % homeEntries.length : 0;
   const active = homeEntries[activePos];
+  useCoverAccent(active?.cover, active?.art);
   function announceSlide(index: number) {
     const entry = homeEntries[index];
     if (!entry) return;
@@ -193,32 +196,40 @@ export function Dashboard() {
   }, [activePos, homeEntries.length, autoPaused]);
   if (!active) return <>
     <header className="page-head" data-reveal>
-      <div><p className="eyebrow"><i/>Personal archive — {new Date().getFullYear()}</p><h1 className="display">Your watch and read archive</h1></div>
-      <div className="head-side"><p className="lede">What you are watching and reading, and how far you are</p></div>
+      <div><h1 className="display">Your archive</h1></div>
     </header>
     <EmptyState title="Your collection is empty"><p>Add a title in a library to start your journal.</p></EmptyState>
   </>;
   const activePercent = active.total ? Math.max(0, Math.min(1, active.progress / active.total)) : 0;
   const remaining = Math.max(0, active.total - active.progress);
   const nowLabel = active.status === "in_progress" ? `Now ${active.type === "anime" ? "watching" : "reading"}` : active.status === "planned" ? "Up next" : active.status === "completed" ? "Finished" : active.status === "on_hold" ? "On hold" : "Dropped";
+  const latestActivity = activity
+    .filter(item => item.entryId === active.id)
+    .reduce<ActivityItem | null>((latest, item) => (!latest || Date.parse(item.at) > Date.parse(latest.at) ? item : latest), null);
+  const updatedAt = active.updatedAt && !Number.isNaN(Date.parse(active.updatedAt)) ? active.updatedAt : null;
+  const lastTouched = updatedAt && (!latestActivity || Date.parse(updatedAt) > Date.parse(latestActivity.at))
+    ? { label: "Updated", at: updatedAt }
+    : latestActivity ? { label: activityKindLabels[latestActivity.kind], at: latestActivity.at } : null;
   return <>
     <header className="page-head" data-reveal>
-      <div><p className="eyebrow"><i/>Personal archive — {new Date().getFullYear()}</p><h1 className="display">Your watch and read archive</h1></div>
-      <div className="head-side"><p className="lede">What you are watching and reading, and how far you are</p></div>
+      <div><h1 className="display">Your archive</h1></div>
     </header>
-    <p className="demo-note" role="note" data-reveal>This is a demo with sample titles. Anyone can add titles and edit them for this visit. Reloading the page resets the demo.</p>
     <article className="hero" data-reveal>
       <div className="hero-copy">
-        <p className="eyebrow accent"><i/>{nowLabel}</p>
+        <p className="hero-status">{nowLabel}</p>
         <h2 className="hero-title"><WordSwap key={active.id} text={active.title}/></h2>
         <p className="meta-line">{active.format} <span>/</span> {active.year} <span>/</span> {active.genres.join(" / ")}</p>
         <div className="hero-progress">
-          <Ring value={activePercent} size={118} stroke={5} label={`${Math.round(activePercent * 100)}% complete`}><strong><Counter value={Math.round(activePercent * 100)}/><small>%</small></strong></Ring>
           <div className="hero-progress-copy">
-            <div className="spread"><span className="mono muted">Progress</span><strong><Counter value={active.progress}/> / {active.total} {unit(active.type)}</strong></div>
+            <div className="spread"><span className="muted">Progress</span><strong><Counter value={active.progress}/> / {active.total} {unit(active.type)}</strong></div>
             <Rail value={activePercent}/>
-            <span className="mono muted">{remaining ? <><Counter value={remaining}/> {unit(active.type)} to go</> : "All caught up"}</span>
+            <span className="muted">{remaining ? <><Counter value={remaining}/> {unit(active.type)} to go</> : "All caught up"}</span>
           </div>
+          <dl className="hero-facts">
+            <div className="hero-fact"><dt>Rating</dt><dd>{active.score !== null ? <span className="hero-rating"><Star size={14} fill="currentColor"/> {active.score} / 10</span> : "Not rated"}</dd></div>
+            <div className="hero-fact"><dt>Last activity</dt><dd>{lastTouched ? `${lastTouched.label} · ${activityDate(lastTouched.at)}` : "No activity yet"}</dd></div>
+          </dl>
+          {active.notes && <p className="hero-note">{active.notes}</p>}
         </div>
         <div className="actions"><Button variant="primary" onClick={() => setProgressOpen(true)}><Plus size={16} strokeWidth={1.5}/> Update progress</Button><Link className="button button-outline" href={`/title/${active.id}`}>View details <ArrowRight size={16} strokeWidth={1.5}/></Link></div>
       </div>
@@ -245,7 +256,6 @@ export function Dashboard() {
               if (distance === 0) return <div key={entry.id} className="hero-card is-active" style={style}>
                 <Link className="hero-card-link" href={`/title/${entry.id}`} aria-label={`Open ${entry.title}`} onClick={event => { if (dragged.current) event.preventDefault(); }}>
                   <ArtworkScene art={entry.art} entryId={entry.id} poster cover={entry.cover} eager/>
-                  <span className="hero-caption"><small className="mono">{nowLabel}</small><strong>{entry.title}</strong></span>
                 </Link>
                 <button type="button" className="hero-save" aria-label={entry.favorite ? `Remove ${entry.title} from favorites` : `Save ${entry.title} to favorites`} aria-pressed={entry.favorite} onClick={() => changeEntry(entry.id, { favorite: !entry.favorite })}><Heart size={16} strokeWidth={1.5} fill={entry.favorite ? "currentColor" : "none"}/><span>{entry.favorite ? "Saved" : "Save"}</span></button>
               </div>;
@@ -253,9 +263,6 @@ export function Dashboard() {
                 <ArtworkScene art={entry.art} entryId={entry.id} poster cover={entry.cover}/>
               </button>;
             })}
-          </div>
-          <div className="hero-dots" aria-label="Choose featured title">
-            {homeEntries.map((entry, index) => <button key={entry.id} type="button" className={`hero-dot${index === activePos ? " is-active" : ""}`} aria-label={`Show ${entry.title}`} aria-current={index === activePos ? "true" : undefined} tabIndex={-1} onClick={() => selectSlide(index)}><i aria-hidden="true"/></button>)}
           </div>
           <div className="hero-fan-controls">
             <button type="button" className="hero-arrow" aria-label="Previous title" onClick={() => move(-1)}><ArrowLeft size={16} strokeWidth={1.5}/></button>
@@ -273,7 +280,7 @@ export function Dashboard() {
       <MediaGrid entries={homeEntries.slice(0, 4)} className="grid-home"/>
     </section>
     <section className="block" data-reveal>
-      <div className="block-head"><h2>Recent activity</h2><span className="mono">Tracking journal — {activity.length} entries</span></div>
+      <div className="block-head"><h2>Recent activity</h2><span className="meta-label">Tracking journal — {activity.length} entries</span></div>
       <ActivityTimeline entries={entries} activity={activity}/>
     </section>
   </>;
@@ -304,6 +311,7 @@ export function LibraryView({ type }: { type: MediaType }) {
   if (sort === "updated") filtered.sort((a, b) => lastUpdated(b) - lastUpdated(a) || a.title.localeCompare(b.title));
   const name = type === "anime" ? "Anime" : "Manga";
   const spotlight = entries.find(entry => entry.type === "anime" && entry.status === "in_progress");
+  useCoverAccent(type === "anime" ? spotlight?.cover : undefined, type === "anime" ? spotlight?.art : undefined);
   const spotlightPercent = spotlight?.total ? Math.min(1, spotlight.progress / spotlight.total) : 0;
   return <>
     <header className="page-head" data-reveal>
@@ -316,8 +324,8 @@ export function LibraryView({ type }: { type: MediaType }) {
       <div className="spotlight-copy">
         <p className="eyebrow accent"><i/>Currently watching</p>
         <h2>{spotlight.title}</h2>
-        <p className="mono muted">{spotlight.format} · {spotlight.year} · {spotlight.genres.join(" / ")}</p>
-        <div className="spotlight-bar"><div className="spread"><span className="mono muted">Progress</span><strong><Counter value={spotlight.progress}/> / {spotlight.total} {unit(spotlight.type)}</strong></div><Rail value={spotlightPercent}/></div>
+        <p className="meta-line">{spotlight.format} <span>/</span> {spotlight.year} <span>/</span> {spotlight.genres.join(" / ")}</p>
+        <div className="spotlight-bar"><div className="spread"><span className="meta-label muted">Progress</span><strong><Counter value={spotlight.progress}/> / {spotlight.total} {unit(spotlight.type)}</strong></div><Rail value={spotlightPercent}/></div>
         <div className="actions"><Link href={`/title/${spotlight.id}`} className="button button-outline">Open title <ArrowRight size={16}/></Link></div>
       </div>
     </section>}
@@ -325,12 +333,12 @@ export function LibraryView({ type }: { type: MediaType }) {
       {(type !== "manga" || filtersOpen) && <>
         <div className="chips-row" aria-label="Filter by status">{(["all", ...statuses] as const).map(value => <button key={value} className={`chip ${status === value ? "is-selected" : ""}`} aria-pressed={status === value} onClick={() => setStatus(value)}>{value === "all" ? "All titles" : statusLabels[value]}</button>)}</div>
         <div className="toolbar">
-          <label className="search-input"><Search size={16}/><input placeholder="Search your library" value={query} onChange={event => setQuery(event.target.value)}/></label>
+          <label className="search-input"><Search size={16}/><input placeholder="Search" aria-label="Search library" value={query} onChange={event => setQuery(event.target.value)}/></label>
           <button type="button" className={`chip ${favorites ? "is-selected" : ""}`} aria-pressed={favorites} onClick={() => setFavorites(!favorites)}><Heart size={16} fill={favorites ? "currentColor" : "none"}/> Favorites</button>
           <select aria-label="Sort titles" value={sort} onChange={event => setSort(event.target.value)}><option value="recent">Collection order</option><option value="updated">Last updated</option><option value="title">Title A–Z</option><option value="score">Highest score</option></select>
         </div>
       </>}
-      <p className="result-count mono">{filtered.length} {filtered.length === 1 ? "title" : "titles"}</p>
+      <p className="result-count">{filtered.length} {filtered.length === 1 ? "title" : "titles"}</p>
     </div>
     {type === "manga" ? <MangaGallery entries={filtered}/> : filtered.length ? <div data-reveal><MediaGrid entries={filtered}/></div> : <EmptyState title="No matching titles"><p>Try clearing your filters or add a title to your collection.</p><Button onClick={() => { setQuery(""); setStatus("all"); setFavorites(false); }}>Clear filters</Button></EmptyState>}
     {manualOpen && <ManualAddDialog initialType={type} onOpenChange={setManualOpen} onAdded={(title, saved, error) => setNotice(saved ? `${title} added to your archive` : `${title} added in this tab only. ${error ?? "Save failed."}`)}/>}
@@ -342,6 +350,7 @@ export function DetailView({ id }: { id: string }) {
   const entry = entries.find(candidate => candidate.id === id);
   const [deleting, setDeleting] = useState(false);
   const [progressOpen, setProgressOpen] = useState(false);
+  useCoverAccent(entry?.cover, entry?.art);
   if (!entry) return <EmptyState title="Title not found"><p>This title is not in your local archive.</p><Link className="link-more" href="/dashboard">Return to dashboard <ArrowRight size={16}/></Link></EmptyState>;
   const percent = entry.total ? Math.max(0, Math.min(1, entry.progress / entry.total)) : 0;
   const remaining = Math.max(0, entry.total - entry.progress);
@@ -363,14 +372,14 @@ export function DetailView({ id }: { id: string }) {
     <section className="detail-progress" data-reveal>
       <Ring value={percent} size={108} stroke={5} label={`${Math.round(percent * 100)}% complete`}><strong><Counter value={Math.round(percent * 100)}/><small>%</small></strong></Ring>
       <div className="detail-progress-copy">
-        <div className="spread"><span className="mono muted">Tracking progress</span><strong><Counter value={entry.progress}/> / {entry.total} {unit(entry.type)}</strong></div>
+        <div className="spread"><span className="meta-label muted">Tracking progress</span><strong><Counter value={entry.progress}/> / {entry.total} {unit(entry.type)}</strong></div>
         <Rail value={percent}/>
-        <div className="detail-progress-foot"><span className="mono muted">{remaining ? <><Counter value={remaining}/> {unit(entry.type)} to go</> : "All caught up"}</span><Button onClick={() => setProgressOpen(true)}><Plus size={16}/> Update progress</Button></div>
+        <div className="detail-progress-foot"><span className="meta-label muted">{remaining ? <><Counter value={remaining}/> {unit(entry.type)} to go</> : "All caught up"}</span><Button onClick={() => setProgressOpen(true)}><Plus size={16}/> Update progress</Button></div>
       </div>
     </section>
     {progressOpen && <ProgressDialog entry={entry} open onOpenChange={setProgressOpen}/>}
     <section className="block" data-reveal>
-      <div className="block-head"><h2>Tracking details</h2><span className="mono">Local record</span></div>
+      <div className="block-head"><h2>Tracking details</h2><span className="meta-label">Local record</span></div>
       <EntryEditor key={`${entry.id}-${hydrated ? "ready" : "loading"}`} entry={entry} onDelete={() => setDeleting(true)}/>
     </section>
     {deleting && <Dialog open onOpenChange={setDeleting} title="Delete this title?"><p className="sheet-copy">Remove {entry.title} from your local archive? Local images are removed when no other title uses them.</p><div className="actions"><Button onClick={() => setDeleting(false)}>Cancel</Button><Button variant="primary" onClick={() => { updateDemo(state => ({ ...state, entries: state.entries.filter(item => item.id !== id) })); setDeleting(false); }}>Delete title</Button></div></Dialog>}
@@ -393,14 +402,14 @@ export function StatisticsView() {
     </header>
     <Summary entries={entries}/>
     <section className="block" data-reveal>
-      <div className="block-head"><h2>Status distribution</h2><span className="mono">All titles</span></div>
+      <div className="block-head"><h2>Status distribution</h2><span className="meta-label">All titles</span></div>
       <div className="stats-grid">
         <DonutChart segments={segments} total={entries.length} label="Collection by status"><strong><Counter value={entries.length}/></strong><span>titles</span></DonutChart>
         <div className="legend">{segments.map(segment => <div className="legend-row" key={segment.label}><i style={{ background: segment.color }}/><span>{segment.label}</span><strong>{segment.value}</strong><small>{entries.length ? Math.round(segment.value / entries.length * 100) : 0}%</small></div>)}</div>
       </div>
     </section>
     <section className="block" data-reveal>
-      <div className="block-head"><h2>Collection breakdown</h2><span className="mono">By medium and status</span></div>
+      <div className="block-head"><h2>Collection breakdown</h2><span className="meta-label">By medium and status</span></div>
       <div className="breakdown">
         {(["anime", "manga", "manhwa", "manhua"] as const).map(type => {
           const items = entries.filter(entry => entry.type === type);
@@ -415,7 +424,7 @@ export function StatisticsView() {
       </div>
     </section>
     <section className="block" data-reveal>
-      <div className="block-head"><h2>Personal score</h2><span className="mono">1 — 10 scale</span></div>
+      <div className="block-head"><h2>Personal score</h2><span className="meta-label">1 — 10 scale</span></div>
       <div className="score-hero"><Star size={26}/><strong>{rated.length ? <Counter value={Number(average)} decimals={1}/> : "—"}</strong><span>Average across {rated.length} rated {rated.length === 1 ? "title" : "titles"}</span></div>
       <div className="score-bars" role="img" aria-label={`Score distribution: ${scoreSummary || "no scores yet"}`}>
         {scoreCounts.map(item => <div className="score-col" key={item.score} title={`Score ${item.score}: ${item.count} ${item.count === 1 ? "title" : "titles"}`}>
@@ -436,14 +445,14 @@ function formatDateTime(iso: string | null) {
 }
 
 function reminderHint(reminder: string) {
-  if (reminder === "no-backup") return "No backup exported yet. Export one to keep a copy of this demo session.";
+  if (reminder === "no-backup") return "Export a backup to keep this session after reload.";
   if (reminder === "changed") return "Changed since the last backup. Export a new backup to include recent changes.";
   return "Backups include titles, the journal, preferences, and local images.";
 }
 
 const themeOptions: { value: ThemePreference; label: string; hint: string; Icon: typeof Sun }[] = [
-  { value: "dark", label: "Dark", hint: "Obsidian surfaces with warm ivory text.", Icon: Moon },
-  { value: "light", label: "Light", hint: "Warm paper surfaces with dark ink text.", Icon: Sun },
+  { value: "dark", label: "Dark", hint: "Neutral charcoal surfaces with soft white text.", Icon: Moon },
+  { value: "light", label: "Light", hint: "Neutral paper surfaces with dark ink text.", Icon: Sun },
   { value: "system", label: "Match system", hint: "Follows your device light or dark setting.", Icon: Monitor },
 ];
 
@@ -557,25 +566,25 @@ export function SettingsView() {
 
   return <>
     <header className="page-head" data-reveal>
-      <div><p className="eyebrow"><i/>Settings — Demo</p><h1 className="display">Tune the room</h1></div>
+      <div><p className="eyebrow"><i/>Settings — Demo</p><h1 className="display">Settings</h1></div>
       <div className="head-side"><p className="lede">Pick a look, manage demo data, and keep backups</p></div>
     </header>
-    <section className="panel" data-reveal>
+    <section className="panel settings-panel settings-panel-appearance" data-reveal>
       <h2>Appearance</h2>
       <p>Choose a light or dark look. The change applies at once and is kept after reload.</p>
       <div className="theme-options" role="group" aria-label="Color theme">
-        {themeOptions.map(({ value, label, Icon }) => <button key={value} type="button" className={`theme-option${theme === value ? " is-selected" : ""}`} aria-pressed={theme === value} onClick={() => updateDemo(state => ({ ...state, theme: value }))}><Icon size={16} strokeWidth={1.5}/><span>{label}</span></button>)}
+        {themeOptions.map(({ value, label, Icon }) => <button key={value} type="button" data-theme-option={value} className={`theme-option${theme === value ? " is-selected" : ""}`} aria-pressed={theme === value} onClick={(event) => switchTheme(value, event.currentTarget)}><Icon size={16} strokeWidth={1.5}/><span>{label}</span></button>)}
       </div>
       <p className="field-hint">{activeTheme.hint}</p>
     </section>
-    <section className="panel" data-reveal>
+    <section className="panel settings-panel settings-panel-display" data-reveal>
       <h2>Display preferences</h2>
       <label className="setting-row"><span>Compact library spacing<small>Show more titles in each row.</small></span><input type="checkbox" className="toggle" checked={compact} onChange={event => updateDemo(state => ({ ...state, compact: event.target.checked }))}/></label>
       <label className="setting-row"><span>Reduce motion<small>Turn off animated transitions.</small></span><input type="checkbox" className="toggle" checked={reduceMotion} onChange={event => updateDemo(state => ({ ...state, reduceMotion: event.target.checked }))}/></label>
     </section>
-    <section className="panel" data-reveal>
+    <section className="panel settings-panel settings-panel-data" data-reveal>
       <h2>Demo data</h2>
-      <p>This is a demo. Anyone can add titles, change progress, and edit notes. Changes to titles and progress stay in this tab only, and reloading the page restores the sample titles. Your theme choice is kept after reload. Export a backup to keep a copy of this session, or import a backup to load titles now.</p>
+      <p>Titles, progress, and notes stay in this tab until reload. Your theme choice is kept. Export a backup to keep this session, or import one to restore it.</p>
       <div className="data-rows">
         <div className="data-row">
           <span>Session status</span>
@@ -595,7 +604,7 @@ export function SettingsView() {
       <p className="field-hint">Export saves a JSON file on your device. Import checks the file first, shows a confirmation, then replaces the titles for this visit. Files over 50 MB are rejected.</p>
       {message && <p className={`form-message is-${message.kind}`} role={message.kind === "error" ? "alert" : "status"}>{message.text}</p>}
     </section>
-    <section className="panel" data-reveal>
+    <section className="panel settings-panel settings-panel-reset" data-reveal>
       <h2>Reset demo data</h2>
       <p>Reset restores the original sample titles, preferences, and theme, and removes titles you added.</p>
       <Button onClick={() => setResetOpen(true)} className="panel-button">Reset demo data</Button>

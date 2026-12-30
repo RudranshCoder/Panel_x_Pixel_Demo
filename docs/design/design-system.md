@@ -2,7 +2,7 @@
 
 ## Direction
 
-The interface is a dark, quiet editorial archive. It combines large serif headlines, clear interface text, mono metadata labels, cinematic low-key surfaces, and physical shelf metaphors. Artwork and titles carry the composition. One burnt-orange accent marks active states and primary actions. Surfaces use the optional Obsidian Editorial palette so cover art and spines stay in focus.
+The interface is a dark, quiet editorial archive. It combines distinctive sans-serif headlines, quiet literary accents, clear interface text, ledger-like figures, cinematic low-key surfaces, and physical shelf metaphors. Artwork and titles carry the composition. One burnt-orange accent marks active states and primary actions. Surfaces use the optional Obsidian Editorial palette so cover art and spines stay in focus.
 
 ## Color tokens
 
@@ -29,14 +29,14 @@ Elevated and hover surfaces use warm steps such as `#211c19` and `#2a2420`. Avoi
 
 ## Typography
 
-Fonts load in `src/app/layout.tsx` with `next/font/local` and Fontsource:
+The **Quiet Modernist** pairing loads in `src/app/layout.tsx` from self-hosted Fontsource variable `wght.css` files, without runtime Google Fonts requests:
 
-- Display and headings: **MADE Kenfolg** (`--display`), self-hosted from `src/app/fonts/MadeKenfolg.woff2` (WOFF2, 30.6 KB). Used for page titles, hero titles, section headings, dialog titles, and record titles. Free for personal use only; buy a commercial licence via `pixelsurplus.com/products/made-kenfolg` before commercial or public use.
-- Small serif accents (card titles, journal rows, brand text, shelf lettering): **Newsreader Variable** (`--serif`)
-- Interface and body: **Outfit Variable** (`--sans`)
-- Labels, counts, and metadata: **IBM Plex Mono** (`--mono`)
+- Display and headings: **Bricolage Grotesque Variable** (`--display`), with Hanken Grotesk, Arial, and sans-serif fallbacks. Page and hero titles use weight 600; section headings use 500. Tracking stays tight at large sizes.
+- Small serif accents (card titles, journal rows, brand text, shelf lettering): **Petrona Variable** (`--serif`), with Georgia and serif fallbacks. Literary accents use weights 400–500.
+- Interface and body: **Hanken Grotesk Variable** (`--sans`), with Arial and sans-serif fallbacks. Body text uses 400; labels, buttons, and form emphasis use 500.
+- Numbers, counts, and keyboard hints: **JetBrains Mono Variable** (`--mono`), with Courier New and monospace fallbacks. The variable face includes real 400 and 500 weights, rather than synthesized bold.
 
-Display headings use tight line height (about `.94` to `1.15`) and negative tracking. Mono labels stay small (10–11 px) and mostly sentence case. Numerals use tabular figures.
+The existing four-token architecture and responsive type sizes remain. Large headings keep their current line heights and negative tracking; small interface text retains neutral or slightly positive tracking. Monospace is limited to figures, counts, and keyboard hints; labels and metadata use Hanken Grotesk. Numerals retain tabular figures.
 
 ## Spacing and layout
 
