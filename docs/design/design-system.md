@@ -29,9 +29,10 @@ Elevated and hover surfaces use warm steps such as `#211c19` and `#2a2420`. Avoi
 
 ## Typography
 
-Loaded in `src/app/layout.tsx` with Fontsource:
+Fonts load in `src/app/layout.tsx` with `next/font/local` and Fontsource:
 
-- Display and headings: **Fraunces Variable** (`--serif`), a free stand-in for Mirador. Mirador is a paid font (René Bieder). To use it, buy a license, add the files with `next/font/local`, and point `--serif` to it.
+- Display and headings: **MADE Kenfolg** (`--display`), self-hosted from `src/app/fonts/MadeKenfolg.woff2` (WOFF2, 30.6 KB). Used for page titles, hero titles, section headings, dialog titles, and record titles. Free for personal use only; buy a commercial licence via `pixelsurplus.com/products/made-kenfolg` before commercial or public use.
+- Small serif accents (card titles, journal rows, brand text, shelf lettering): **Newsreader Variable** (`--serif`)
 - Interface and body: **Outfit Variable** (`--sans`)
 - Labels, counts, and metadata: **IBM Plex Mono** (`--mono`)
 
